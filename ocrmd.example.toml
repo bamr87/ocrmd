@@ -4,7 +4,9 @@
 
 # --- LLM ---------------------------------------------------------------------------------------
 model = "claude-opus-5-5"        # OAuth (subscription) tokens only serve claude-haiku-5-5, see docs/setup.md
-provider = "anthropic"         # anthropic | xai
+provider = "anthropic"         # anthropic | xai | local (a vision model on a server you run, docs/setup.md)
+# local_url = "http://127.0.0.1:11434/v1"   # Ollama; LM Studio is :1234/v1, llama.cpp's server :8080/v1
+# local_model = "qwen3-vl:8b"               # must read images; `ocrmd doctor` checks the server lists it
 llm_workers = 2                # concurrent LLM calls during a scan
 llm_timeout = 180.0            # seconds per request
 llm_max_retries = 3            # SDK retries on 429/5xx/connection errors

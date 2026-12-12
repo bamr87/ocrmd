@@ -344,6 +344,14 @@ class ScanSession:
                 self._frame_cond.notify_all()
 
 
+def provider_model(s: Settings, provider: str, model: str) -> str:
+    """The model to ask. `model` defaults to the Anthropic one; another provider left on that default asks
+    its own (`xai_model`, `local_model`), so `--provider local` alone is enough on the command line."""
+    if model == s.model:
+        return {"xai": s.xai_model, "local": s.local_model}.get(provider, model)
+    return model
+
+
 def make_provider(s: Settings, no_llm: bool, provider: str, model: str, emit: Emit = _noop):
     """The configured LLM provider, or None (OCR-only) with a reason emitted."""
     from . import llm as llm_mod
@@ -353,10 +361,22 @@ def make_provider(s: Settings, no_llm: bool, provider: str, model: str, emit: Em
         emit(f"no credentials for {provider}; running OCR-only. Set ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN) "
              "in .env, then `ocrmd verify`.", "warn")
         return None
-    if provider == "xai" and model == s.model:
-        model = s.xai_model
+    if provider == "local":
+        # A server of your own that is not running refuses the connection at once, and every page would
+        # then sit through the retry backoff (~14 s) before the scan degrades; one GET says so up front.
+        p = llm_mod.probe_local(s.local_url, provider_model(s, provider, model))
+        if not p["reachable"]:
+            emit(f"no model server answers at {p['url']} ({p['error']}); running OCR-only. Start it (Ollama: "
+                 "`ollama serve`) or set OCRMD_LOCAL_URL, then `ocrmd verify`.", "warn")
+            return None
+        if p["models"] and not p["has_model"]:
+            # warn, do not refuse: llama.cpp ignores the name and LM Studio spells it its own way
+            emit(f"{p['host']} does not list {p['model']} (it lists {', '.join(p['models'][:6])}); "
+                 f"if requests fail, pull it (Ollama: `ollama pull {p['model']}`) or set OCRMD_LOCAL_MODEL", "warn")
     try:
-        return llm_mod.get_provider(provider, model, timeout=s.llm_timeout, max_retries=s.llm_max_retries, effort=s.llm_effort)
+        return llm_mod.get_provider(provider, provider_model(s, provider, model), timeout=s.llm_timeout,
+                                    max_retries=s.llm_max_retries, effort=s.llm_effort,
+                                    base_url=s.local_url if provider == "local" else None)
     except LLMUnavailable as e:
         emit(f"{e}; running OCR-only", "warn")
         return None

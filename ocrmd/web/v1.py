@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__, devices as devices_mod, edits, library as library_mod, llm as llm_mod, ocr, pipeline, render
 from ..config import Settings
+from ..session import provider_model
 from ..export import FORMATS
 from ..store import Store
 from . import views
@@ -282,7 +283,8 @@ def router(s: Settings, st: Store, jobs, scan_doc, guard: devices_mod.ClaimGuard
 
     def server_info() -> ServerInfo:
         return ServerInfo(version=__version__, api=API_VERSION, access=access,
-                          llm=llm_mod.credentials_available(s.provider), provider=s.provider, model=s.model,
+                          llm=llm_mod.credentials_available(s.provider), provider=s.provider,
+                          model=provider_model(s, s.provider, s.model),
                           ocr_engines=ocr.available_engines(), scanning=scan_doc(),
                           sinks=[x.name for x in _sinks()], formats=list(FORMATS))
 
