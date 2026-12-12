@@ -49,7 +49,7 @@ Feature [OCRMD-011](features/features.yml) traces to requirement MR1.
 
 - CLI: scan, ingest (incl. `--watch`), verify (incl. Batches API), review, status, reprocess, delete, build, read, library, search, export, send, etl, ocr-bench, doctor, serve (incl. `--lan`), pair, devices
 - Local OCR: Apple Vision + RapidOCR voting (Tesseract fallback)
-- Vision-model providers: Anthropic (default) and xAI
+- Vision-model providers: Anthropic (default), xAI, and `local`: a vision model on a server the operator runs (FR4)
 - Corpus per document (`documents/<slug>/pages/NNNN.md`) with rich front matter
 - Exports: md, txt, json, jsonl; local web UI
 - Phone app (iOS, Android): capture into an offline queue and review, against the operator's own server (`serve --lan`, `pair`, `devices`, `/api/v1`)
@@ -69,10 +69,12 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [OCRMD-005](features/features.yml) | Exports: md, txt, json, jsonl | shipped | [`ocrmd/export`](ocrmd/export) · [`README.md`](README.md) | TBD |
 | [OCRMD-006](features/features.yml) | Structured-data ETL pipelines and destinations | shipped | [`ocrmd/etl.py`](ocrmd/etl.py) · [`README.md`](README.md) | TBD |
 | [OCRMD-007](features/features.yml) | Component identification in figures | partial | [`ocrmd/pipelines/components.yaml`](ocrmd/pipelines/components.yaml) · [`docs/corpus.md`](docs/corpus.md) | TBD |
-| [OCRMD-008](features/features.yml) | On-machine vision pass (local VLM cross-check) | planned | [`ocrmd/llm.py`](ocrmd/llm.py) · [`PRD.md`](PRD.md) | FR4 |
+| [OCRMD-008](features/features.yml) | On-machine vision pass (local VLM cross-check) | shipped | [`ocrmd/llm.py`](ocrmd/llm.py) · [`docs/setup.md`](docs/setup.md) | FR4 |
 | [OCRMD-009](features/features.yml) | Structure-aware digital-PDF path | planned | [`ocrmd/pdfsrc.py`](ocrmd/pdfsrc.py) · [`PRD.md`](PRD.md) | FR5 |
-| [OCRMD-010](features/features.yml) | Table-structure reconstruction for camera scans | planned | [`ocrmd/ocr.py`](ocrmd/ocr.py) · [`PRD.md`](PRD.md) | FR6 |
+| [OCRMD-010](features/features.yml) | Table-structure reconstruction for camera scans | planned | [`ocrmd/ocr.py`](ocrmd/ocr.py) | FR6 |
 | [OCRMD-011](features/features.yml) | Constitution missions | planned | [`docs/constitution.md`](docs/constitution.md) · [`PRD.md`](PRD.md) | MR1 |
+| [OCRMD-012](features/features.yml) | Phone app for iOS and Android | partial | [`mobile/`](mobile) · [`docs/mobile.md`](docs/mobile.md) | FR7 |
+| [OCRMD-013](features/features.yml) | Paired-device access and the /api/v1 contract | shipped | [`ocrmd/web/v1.py`](ocrmd/web/v1.py) · [`docs/mobile.md`](docs/mobile.md) | FR7, NFR4 |
 
 **Requirement → feature trace**
 
@@ -88,6 +90,8 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | FR5 | OCRMD-009 |
 | FR6 | OCRMD-010 |
 | MR1 | OCRMD-011 |
+| FR7 | OCRMD-012, OCRMD-013 |
+| NFR4 | OCRMD-013 |
 <!-- features:end -->
 
 ## 5. Requirements

@@ -125,6 +125,8 @@ Judged on what local OCR made of the crop, because image-quality signals measura
 | `provider` | `OCRMD_PROVIDER` | `str` | `"anthropic"` | — |
 | `model` | `OCRMD_MODEL` | `str` | `"claude-opus-5-5"` | — |
 | `xai_model` | `OCRMD_XAI_MODEL` | `str` | `"grok-4"` | — |
+| `local_url` | `OCRMD_LOCAL_URL` | `str` | `"http://127.0.0.1:11434/v1"` | provider = "local": a vision model on a server you run (Ollama, LM Studio, llama.cpp, vLLM), reached over OpenAI's chat-completions API, so the page image goes to your own hardware and nowhere else. The default URL is Ollama's; LM Studio listens on http://127.0.0.1:1234/v1, llama.cpp on :8080/v1. The model has to read images (Ollama: `ollama pull qwen3-vl:8b`); `ocrmd doctor` checks both. |
+| `local_model` | `OCRMD_LOCAL_MODEL` | `str` | `"qwen3-vl:8b"` | — |
 | `prompt_version` | `OCRMD_PROMPT_VERSION` | `str` | `"transcribe@5"` | — |
 | `llm_workers` | `OCRMD_LLM_WORKERS` | `int` | `2` | concurrent LLM calls during a scan (OCR stays serial) |
 | `llm_timeout` | `OCRMD_LLM_TIMEOUT` | `float` | `180.0` | seconds per request |

@@ -400,7 +400,8 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
         row = page_row(slug, seq)
         prov = make_provider(s, not req.llm, s.provider, s.model) if req.llm else None
         if req.llm and prov is None:
-            raise HTTPException(409, f"no credentials for {s.provider}; the region was not sent to a model")
+            raise HTTPException(409, f"the {s.provider} provider is not available (credentials, or a local server that "
+                                     "does not answer: see `ocrmd doctor`); the region was not sent to a model")
         try:
             out = pipeline.read_region(s, st, row, [req.x, req.y, req.w, req.h], prov, req.question)
         except ValueError as e:

@@ -23,7 +23,7 @@ Built and tuned on a fixed camera over a textbook. Page images are sent to the p
 
 ## Features
 
-- Reads every page twice: local OCR (Apple Vision and RapidOCR voting) and a vision model (Claude by default, xAI as an alternate)
+- Reads every page twice: local OCR (Apple Vision and RapidOCR voting) and a vision model (Claude by default; xAI, or a model on your own hardware through Ollama, LM Studio, llama.cpp or vLLM, so page images never leave your machines)
 - Diffs the two readings and flags disagreements instead of silently picking one; refuses to invent text it cannot read
 - Ingests from a webcam (an auto-shutter that waits for a page turn to finish), a folder of photos or a PDF
 - A SQLite inventory with full-text search across every scanned page

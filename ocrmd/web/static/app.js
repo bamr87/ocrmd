@@ -136,7 +136,9 @@ async function dashboard() {
       <div class="panel">
         <dl class="kv">
           <dt>OCR</dt><dd>${esc(doctor.ocr_engine || "none")}</dd>
-          <dt>LLM</dt><dd>${esc(doctor.config.provider)} / ${esc(doctor.config.model)} ${doctor.credentials.anthropic || doctor.credentials.xai ? '<span class="ok">credentials found</span>' : '<span class="warn">no credentials — OCR only</span>'}</dd>
+          <dt>LLM</dt><dd>${doctor.config.provider === "local"
+            ? `local / ${esc(doctor.config.local_model)} ${doctor.local && doctor.local.reachable ? `<span class="ok">${esc(doctor.local.host)} answers</span>` : `<span class="warn">no model server at ${esc(doctor.config.local_url)} — OCR only</span>`}`
+            : `${esc(doctor.config.provider)} / ${esc(doctor.config.asks)} ${doctor.credentials[doctor.config.provider] ? '<span class="ok">credentials found</span>' : '<span class="warn">no credentials — OCR only</span>'}`}</dd>
           <dt>Prompt</dt><dd>${esc(doctor.config.prompt_version)}</dd>
           <dt>Index</dt><dd>${doctor.library.indexed} page(s) ${doctor.library.fts ? "(FTS5)" : '<span class="warn">(substring scan — no FTS5)</span>'}</dd>
           <dt>Database</dt><dd>${doctor.db_integrity === "ok" ? '<span class="ok">ok</span>' : `<span class="err">${esc(doctor.db_integrity)}</span>`}</dd>
@@ -903,6 +905,9 @@ async function settingsView(slug) {
           <span class="muted">installed: ${esc((doctor.ocr_engines_installed || []).join(", ") || "none")}</span></dd>
         <dt>anthropic</dt><dd>${doctor.credentials.anthropic ? '<span class="ok">credentials found</span>' : '<span class="warn">no credentials (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in .env)</span>'}</dd>
         <dt>xai</dt><dd>${doctor.credentials.xai ? '<span class="ok">XAI_API_KEY set</span>' : '<span class="muted">no credentials</span>'}</dd>
+        ${doctor.local ? `<dt>local</dt><dd>${doctor.local.reachable
+          ? `<span class="${doctor.local.has_model || !doctor.local.models.length ? "ok" : "warn"}">${esc(doctor.local.url)} answers${doctor.local.models.length && !doctor.local.has_model ? ` but does not list ${esc(doctor.local.model)}` : ""}</span> · page images go to ${esc(doctor.local.host)}`
+          : `<span class="warn">nothing answers at ${esc(doctor.local.url)}</span>`}</dd>` : ""}
         <dt>dictionary</dt><dd>${doctor.dictionary ? "present" : '<span class="warn">/usr/share/dict/words missing</span>'}</dd>
         <dt>camera access</dt><dd>${doctor.camera_authorized === false ? '<span class="err">NOT authorized — System Settings › Privacy & Security › Camera</span>' : "ok"}</dd>
         <dt>database</dt><dd><span class="mono">${esc(doctor.db_path)}</span> ${doctor.db_integrity === "ok" ? '<span class="ok">ok</span>' : `<span class="err">${esc(doctor.db_integrity)}</span>`}</dd>
