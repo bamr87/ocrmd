@@ -139,10 +139,8 @@ Both are the CI gates ([.github/workflows/ci.yml](../../../.github/workflows/ci.
 `llm/`, `documents/` and `ocrmd.db` next to the source, alongside a real scan store. The driver always sets `OCRMD_ROOT` to a throwaway directory; keep it that way, and pass `--root` rather than pointing anything at the repo.
 - **Identical fixture text is silently deduped.** Two pages whose OCR token overlap is ≥ 0.85
 within one document collapse to one, reported only as `duplicate: page-02.png`. The driver's two fixture bodies are deliberately different, and it fails loudly if `duplicate:` appears.
-- **`GET /api/documents/{slug}` returns `pages` as an integer count.** The per-page table is under
-  `page_list`. Indexing `["pages"]` gets you `TypeError: object of type 'int' has no len()`.
-- **API field names are not what you'd guess**: sign-off takes `{"who": ...}` (not `reviewer`), job
-  creation takes `{"kind", "doc", "options"}` (not `slug`), and job state is `status` (not `state`),
+- **`GET /api/documents/{slug}` returns `pages` as an integer count.** The per-page table is under `page_list`. Indexing `["pages"]` gets you `TypeError: object of type 'int' has no len()`.
+- **API field names are not what you'd guess**: sign-off takes `{"who": ...}` (not `reviewer`), job creation takes `{"kind", "doc", "options"}` (not `slug`), and job state is `status` (not `state`),
   one of `queued|running|done|failed|cancelled`.
 - **The page route is `#/doc/<slug>/page/<seq>`.** `#/doc/<slug>/<seq>` falls through the router to
 the *document* view and renders a perfectly plausible wrong screenshot. Every screenshot in the driver is gated on a `--wait-for-selector` for exactly this reason: `load` fires on the empty shell, so a broken route still produces a pretty PNG.
@@ -154,8 +152,7 @@ leave it up; the driver launches it with `start_new_session=True` and signals th
 0.4.0 tree until `pip install -e '.[dev,rapidocr]'` was re-run. Re-run it if `doctor` or the UI looks a version behind.
 - **Fixture pages need a real font and a dark background.** PIL's `load_default()` bitmap font OCRs
 badly, and page detection keys on paper being *brighter than its surround* — the driver draws Times New Roman on cream paper inset in a dark-grey "desk" margin. A page image with no margin gets no detected page rectangle.
-- **The HUD renders non-ASCII as `?`.** OpenCV's Hershey fonts are ASCII-only, so the advice line's
-  em-dashes come out as `???` in `scan-frame.jpg`. Cosmetic, not a corrupted string.
+- **The HUD renders non-ASCII as `?`.** OpenCV's Hershey fonts are ASCII-only, so the advice line's em-dashes come out as `???` in `scan-frame.jpg`. Cosmetic, not a corrupted string.
 - **A subscription OAuth token only serves `claude-haiku-5-5`.** Any other model returns a bare 429.
 Set `OCRMD_MODEL=claude-haiku-5-5` alongside `CLAUDE_CODE_OAUTH_TOKEN`, or use an `ANTHROPIC_API_KEY`.
 
@@ -171,5 +168,4 @@ changed or the view threw. Open `http://127.0.0.1:8799/#/...` via `driver.py ser
 `.venv/bin/ocrmd doctor` prints the installed set; on macOS reinstall `pyobjc-framework-Vision`, elsewhere install the `rapidocr` extra.
 - **`[driver] FAIL: no camera reported by /api/cameras`**: macOS camera permission. System
 Settings → Privacy & Security → Camera, enable the terminal/IDE running the driver. `ocrmd doctor` prints `camera: NOT authorized` when this is the cause.
-- **`[driver] FAIL: a fixture page was dropped as a duplicate`**: the two `BODIES` in `driver.py`
-  drifted too close together. Make them share fewer words.
+- **`[driver] FAIL: a fixture page was dropped as a duplicate`**: the two `BODIES` in `driver.py` drifted too close together. Make them share fewer words.
