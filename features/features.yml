@@ -136,3 +136,12 @@ features:
     surface: infra
     link: "ocrmd/web/v1.py"
     docs: "docs/mobile.md"
+  - id: OCRMD-014
+    title: "Plugins: engines, providers and destinations from other packages"
+    description: "Entry-point groups `ocrmd.engines`, `ocrmd.providers` and `ocrmd.sinks` let another installed package add a local OCR engine, a vision-model provider or a destination. Opt-in (used only when `ocr_engines` or `provider` names it), built-in names reserved, a broken plugin reported with the reason by `ocrmd plugins` and the doctor; `ocr-bench --compare` measures plugin engines. Plugin API 1 (ADR 0003)."
+    implemented: true
+    status: shipped
+    prd: [FR8]
+    surface: cli
+    link: "ocrmd/plugins.py"
+    docs: "docs/plugins.md"

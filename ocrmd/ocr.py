@@ -231,6 +231,13 @@ def available_engines() -> list[str]:
     return out
 
 
+def plugin_engines() -> list[str]:
+    """Engines other installed packages add (the `ocrmd.engines` entry points, ocrmd/plugins.py). Never part
+    of the automatic engine set: one runs only when `ocr_engines` names it."""
+    from . import plugins
+    return plugins.names("ocrmd.engines")
+
+
 def available_engine() -> str | None:
     """The primary engine, or None when nothing is installed."""
     eng = available_engines()
@@ -244,7 +251,10 @@ def make_engine(name: str, languages: list[str] | None = None, min_side: int = M
         return RapidOcr(min_side)
     if name == "tesseract":
         return Tesseract(min_side)
-    raise ValueError(f"unknown OCR engine {name!r} (choose from {', '.join(PRIORITY)})")
+    if name in (extra := plugin_engines()):
+        from . import plugins
+        return plugins.make("ocrmd.engines", name, languages=languages, min_side=min_side)
+    raise ValueError(f"unknown OCR engine {name!r} (choose from {', '.join(PRIORITY + tuple(extra))})")
 
 
 # --- merge -------------------------------------------------------------------------------------
@@ -369,10 +379,11 @@ class Recognizer:
 
 
 def recognizer(s: "Settings | None" = None) -> Recognizer:
-    """Engines from settings (`ocr_engines`), or everything installed in priority order."""
+    """Engines from settings (`ocr_engines`), or the installed built-ins in priority order. A plugin engine
+    is used only when named: installing a package must not change which engines read the pages."""
     avail = available_engines()
     if s is not None and s.ocr_engines:
-        missing = [n for n in s.ocr_engines if n not in avail]
+        missing = [n for n in s.ocr_engines if n not in avail and n not in plugin_engines()]
         if missing:
             raise RuntimeError(f"OCR engine(s) not installed: {', '.join(missing)} (installed: {', '.join(avail) or 'none'})")
         names = list(s.ocr_engines)

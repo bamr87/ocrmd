@@ -16,6 +16,7 @@ from typing import Callable
 import cv2
 
 from .config import Settings
+from .plugins import PluginError
 from .store import Store
 from . import legibility, library as library_mod, pipeline, render
 from .hud import ScanState
@@ -347,8 +348,16 @@ class ScanSession:
 def provider_model(s: Settings, provider: str, model: str) -> str:
     """The model to ask. `model` defaults to the Anthropic one; another provider left on that default asks
     its own (`xai_model`, `local_model`), so `--provider local` alone is enough on the command line."""
-    if model == s.model:
-        return {"xai": s.xai_model, "local": s.local_model}.get(provider, model)
+    if model != s.model:
+        return model
+    if provider in ("xai", "local"):
+        return {"xai": s.xai_model, "local": s.local_model}[provider]
+    if provider != "anthropic":                   # a provider plugin may name the model it asks by default
+        from . import plugins
+        try:
+            return getattr(plugins.factory("ocrmd.providers", provider), "default_model", None) or model
+        except plugins.PluginError:
+            return model
     return model
 
 
@@ -357,9 +366,17 @@ def make_provider(s: Settings, no_llm: bool, provider: str, model: str, emit: Em
     from . import llm as llm_mod
     if no_llm:
         return None
+    if provider not in llm_mod.PROVIDERS:
+        from . import plugins
+        try:
+            plugins.factory("ocrmd.providers", provider)    # one that cannot load says why, not "no credentials"
+        except PluginError as e:
+            emit(f"{e}; running OCR-only (`ocrmd plugins` lists what is installed)", "error")
+            return None
     if not llm_mod.credentials_available(provider):
-        emit(f"no credentials for {provider}; running OCR-only. Set ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN) "
-             "in .env, then `ocrmd verify`.", "warn")
+        where = {"anthropic": "Set ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN) in .env",
+                 "xai": "Set XAI_API_KEY in .env"}.get(provider, f"The {provider} plugin reports no credentials")
+        emit(f"no credentials for {provider}; running OCR-only. {where}, then `ocrmd verify`.", "warn")
         return None
     if provider == "local":
         # A server of your own that is not running refuses the connection at once, and every page would
@@ -379,4 +396,7 @@ def make_provider(s: Settings, no_llm: bool, provider: str, model: str, emit: Em
                                     base_url=s.local_url if provider == "local" else None)
     except LLMUnavailable as e:
         emit(f"{e}; running OCR-only", "warn")
+        return None
+    except PluginError as e:
+        emit(f"{e}; running OCR-only (`ocrmd plugins` lists what is installed)", "error")
         return None

@@ -974,7 +974,7 @@ def devices(revoke: list[str] = typer.Option([], "--revoke", help="revoke a devi
 @app.command("ocr-bench")
 def ocr_bench(doc: str | None = None,
               engines: str | None = typer.Option(None, "--engines", "-e", help="engine set to measure, e.g. apple_vision or apple_vision+rapidocr (default: configured)"),
-              compare: bool = typer.Option(False, "--compare", help="measure every installed engine alone and every pair"),
+              compare: bool = typer.Option(False, "--compare", help="measure every installed engine (plugins included) alone and every pair"),
               limit: int | None = typer.Option(None, "--limit", help="only the first N reference pages"),
               verbose: bool = typer.Option(False, "--verbose", "-v", help="one line per page")):
     """Score local OCR against the LLM transcriptions in the store (bag-of-words F1 per page).
@@ -986,7 +986,7 @@ def ocr_bench(doc: str | None = None,
     st = _store()
     sets: list[list[str] | None]
     if compare:
-        names = ocr.available_engines()
+        names = ocr.available_engines() + ocr.plugin_engines()      # a plugin engine is measured before it is trusted
         sets = [[n] for n in names] + [[a, b] for i, a in enumerate(names) for b in names[i + 1:]]
         if not sets:
             _fail("no OCR engine installed")
@@ -1012,6 +1012,33 @@ def ocr_bench(doc: str | None = None,
         typer.echo(f"{m['version']:34s} {m['pages']:5d} {fmt(m['recall']):>7s} {fmt(m['precision']):>6s} {fmt(m['f1']):>6s} "
                    f"{fmt(m['f1_under_600px']):>9s} {fmt(m['f1_600px_plus']):>8s} {m['seconds_per_page'] or 0:6.2f} "
                    f"{fmt(m['engine_agreement']):>6s}")
+
+
+@app.command()
+def plugins(as_json: bool = typer.Option(False, "--json", help="the report as JSON")):
+    """List what other installed packages add: OCR engines, vision-model providers, destinations.
+
+    Every entry point is imported and checked against its group's contract, and one that cannot be used
+    says why. A plugin is opt-in: an engine runs only when `ocr_engines` names it, a provider only when it
+    is the `provider`. Writing one: docs/plugins.md.
+    """
+    from . import plugins as plugins_mod
+    rep = plugins_mod.report()
+    if as_json:
+        typer.echo(json.dumps({"api": plugins_mod.PLUGIN_API, "groups": rep}, indent=2))
+        return
+    typer.echo(f"plugin API {plugins_mod.PLUGIN_API}")
+    for group, desc in plugins_mod.GROUPS.items():
+        typer.echo(f"\n{group} — {desc}")
+        typer.echo(f"  built in: {', '.join(plugins_mod.BUILTIN[group]) or 'none'}")
+        if not rep[group]:
+            typer.echo("  no plugins installed")
+        for p in rep[group]:
+            src = f"{p['dist']} {p['version']}" if p["dist"] else p["value"]
+            if p["ok"]:
+                typer.secho(f"  {p['name']:16s} {src}  ({p['value']})", fg="green")
+            else:
+                typer.secho(f"  {p['name']:16s} {src}  — {p['error']}", fg="red")
 
 
 @app.command()
@@ -1072,6 +1099,11 @@ def doctor(costs: bool = False):
                f"({'fts5' if lib['fts'] else 'substring scan'}); exports under {lib['export_dir']}")
     for d in rep["documents"]:
         typer.echo(f"  {d['slug']}: {d['pages']} page(s) " + ", ".join(f"{n} {k}" for k, n in sorted(d["counts"].items())))
+    plug = rep["plugins"]
+    counts = ", ".join(f"{sum(p['ok'] for p in plug[g])} {g.split('.')[1][:-1]}(s)" for g in plug)
+    broken = sum(not p["ok"] for g in plug for p in plug[g])
+    typer.secho(f"plugins:     {counts}" + (f"; {broken} cannot be used — `ocrmd plugins` says why" if broken else ""),
+                fg="yellow" if broken else None)
     typer.echo("sinks:       " + (", ".join(f"{x['name']} ({x['url']})" for x in rep["sinks"]) if rep["sinks"]
                                  else "none configured (see ocrmd.example.toml [[sinks]])"))
     m = rep["missing_artifacts"]

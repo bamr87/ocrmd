@@ -119,7 +119,7 @@ def admission(s: Settings, parts, ocr_results) -> list[str]:
     admitted crop is read exactly once either way. A refused one costs that pass and saves an LLM
     call — the reason the test lives here rather than after the model has already been paid.
     """
-    if not ocr.available_engines():
+    if not (s.ocr_engines or ocr.available_engines()):
         return []
     rec = ocr.recognizer(s)
     out = []
@@ -160,7 +160,7 @@ def find_duplicate(s: Settings, st: Store, img: np.ndarray, ph: str, slug: str, 
             cands.append((cand, other))
     if not cands or not parts:
         return None
-    if ocr.available_engines():
+    if s.ocr_engines or ocr.available_engines():
         rec = ocr.recognizer(s)
         for i, (color, _binar, _) in enumerate(parts):
             if ocr_results[i] is None:

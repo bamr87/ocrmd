@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from ..config import Settings
 from ..store import Store
-from .. import ocr, pipeline, llm as llm_mod, sinks as sinks_mod
+from .. import ocr, pipeline, plugins, llm as llm_mod, sinks as sinks_mod
 from ..session import provider_model
 
 
@@ -66,6 +66,7 @@ def doctor_report(s: Settings, st: Store, probe_cameras: bool = True) -> dict:
                    "log": str(s.log_path) if s.log_path else None},
         "ocr_engine": pipeline.ocr_version(s),          # the configured engine set, e.g. ocr@3:apple_vision+rapidocr
         "ocr_engines_installed": ocr.available_engines(),
+        "plugins": plugins.report(),          # every entry point, imported and checked (ocrmd/plugins.py)
         "credentials": {"anthropic": llm_mod.credentials_available("anthropic"), "xai": llm_mod.credentials_available("xai")},
         # probed only when it is the configured provider: a server that is not running must not slow the doctor
         "local": llm_mod.probe_local(s.local_url, s.local_model) if s.provider == "local" else None,
