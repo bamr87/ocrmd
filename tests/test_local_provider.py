@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import pytest
 
-from conftest import on_desk, text_page
+from conftest import needs_vision, on_desk, text_page
 from ocrmd import llm as llm_mod, pipeline, render
 from ocrmd.llm import LLMPageError, LLMUnavailable
 from ocrmd.ocr import available_engine
@@ -107,22 +107,35 @@ def test_another_provider_left_on_the_default_model_asks_its_own(root):
     assert provider_model(root, "local", "gemma3:12b") == "gemma3:12b"          # named on the command line
 
 
-@needs_ocr
-def test_a_page_is_read_by_a_local_model_and_reconciled_like_any_other(root, store, server):
-    """The whole path: ingest, local OCR, the local model's reading, the diff. A digit the two readings
-    disagree on is flagged, not resolved — the contract does not loosen because the model is small."""
+def _read_by_local_model(root, store, server):
+    """Ingest a page, read it with local OCR, then with the local model, which disagrees on one digit."""
     root.provider, root.local_url, root.local_model = "local", server.url, "qwen3-vl:8b"
     pid = pipeline.ingest_frame(root, store, on_desk(text_page(LINES)), "book", "test").pages[0]
     prov = make_provider(root, False, "local", root.model)
     assert isinstance(prov, llm_mod.LocalProvider) and prov.model == "qwen3-vl:8b"
     server.transcription("\n\n".join(LINES[:-1] + ["invoice total 44.80 paid"]), page_number="7")
     r = pipeline.run_page(root, store, store.page(pid), prov, "book")
-    fm, body = render.read_page(r.path)
+    return r, *render.read_page(r.path)
+
+
+@needs_ocr
+def test_a_page_is_read_by_a_local_model_and_reconciled_like_any_other(root, store, server):
+    """The whole path on any engine: ingest, local OCR, the local model's reading over the wire, reconcile."""
+    r, fm, body = _read_by_local_model(root, store, server)
     assert fm["llm"]["provider"] == "local" and fm["llm"]["model"] == "qwen3-vl:8b" and fm["page_label"] == "7"
-    assert r.status == "flagged" and "==[" in body
+    assert r.status in ("verified", "flagged") and "invoice total" in body
     req = server.requests[0]
     assert req["path"] == "/v1/chat/completions" and req["body"]["temperature"] == 0
     assert "Local OCR draft" in req["body"]["messages"][1]["content"][-1]["text"]
+
+
+@needs_vision
+@needs_ocr
+def test_a_digit_the_local_model_reads_differently_is_flagged_not_resolved(root, store, server):
+    """The contract does not loosen because the model is small. Asserts Vision's reading of the synthetic
+    page (44.60); RapidOCR reads that line differently and leaves nothing to flag (see `needs_vision`)."""
+    r, _fm, body = _read_by_local_model(root, store, server)
+    assert r.status == "flagged" and "==[44.80]==" in body
 
 
 def test_a_server_that_is_not_running_means_ocr_only_at_once(root):
