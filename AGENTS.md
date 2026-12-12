@@ -117,7 +117,7 @@ Member of the bamr87 fleet: the hub [bamr87/bamr87](https://github.com/bamr87/ba
 
 ## Standard deviations
 
-none
+- **UPS-QA-20** (`ci.yml` is bespoke, not a thin caller of the hub's `standard-ci.yml`): Apple Vision and AVFoundation exist only on macOS, and macos-latest bills at 10x while private-repo Actions spend is held at $0 (bamr87/bamr87#268). So pull requests get Linux lint, a Linux `pytest` on RapidOCR and the phone app's `npm run check`, all at 1x, and the full macOS suite runs on `main` pushes and manual runs only. The reasons are written beside each job in `ci.yml`. A MUST row cannot be waived, so the conformance check still reports it; this entry records why.
 
 ## Governance
 
