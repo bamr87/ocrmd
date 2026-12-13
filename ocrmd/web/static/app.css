@@ -96,6 +96,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .imgbox img { display: block; width: 100%; transform-origin: top left; }
 .imgwrap { position: relative; display: block; }
 .imgwrap.selectable { cursor: crosshair; touch-action: none; }
+.imgwrap.dwrap { padding: 10px; box-sizing: border-box; }   /* the digitized page: text on paper */
 .selrect { position: absolute; border: 1px solid var(--accent); background: rgba(35,166,213,.18); pointer-events: none; }
 .selbar { margin-top: 6px; }
 .readout { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel-2); }

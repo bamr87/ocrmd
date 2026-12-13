@@ -42,6 +42,7 @@ def page_payload(s: Settings, st: Store, slug: str, row, base: str = "/api") -> 
         "prev_flagged": prev_flag, "next_flagged": nxt_flag, "exists": path.exists(),
         "fidelity": row["fidelity"] if "fidelity" in row.keys() else None,
         "layout": f"{here}/layout" if pipeline.layout_path(s, pid).exists() else None,
+        "digitized": f"{here}/digitized.html" if path.exists() else None,     # ocrmd/digitize.py
         "figures": [{"n": n, "asset": f.get("asset"), "caption": f.get("caption"), "bbox": f.get("bbox"),
                      "url": f"{here}/figures/{n}.png"}
                     for n, f in enumerate(((fm.get("references") or {}).get("figures") or []), 1)

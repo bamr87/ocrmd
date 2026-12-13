@@ -37,12 +37,20 @@ from .ocr import Block as OcrBlock, OcrResult
 
 log = logging.getLogger("ocrmd.layout")
 
-LAYOUT_VERSION = "layout@1"     # bump when the block parser, the join, or the figure detector changes
+LAYOUT_VERSION = "layout@2"     # bump when the block parser, the join, or the figure detector changes
+                                # (@2: dedupe needs agreeing text or one row; one-word lines can reconcile)
 MIN_FIGURE = 0.010      # a leftover ink region smaller than this share of the page is noise, not a figure
 MAX_FIGURE = 0.35       # ...and one larger than this is not a figure either, it is text nobody read
 FIGURE_PAD = 0.004      # grown by this much of the page before it is cut out, so nothing is clipped
 TEXT_OVERLAP = 0.25     # a candidate sitting this much inside the text block is a gap between lines
 MIN_MATCH = 0.30        # below this the Markdown is not a reading of these lines at all
+SAME_LINE_TEXT = 75     # boxes that overlap are one line seen twice only if the texts agree this well
+                        # (rapidfuzz partial_ratio, 0-100). Boxes alone dropped 17 different lines from one
+                        # skewed camera page (line boxes 0.04-0.08 of the page tall, so neighbours overlap)
+SAME_ROW = 0.15         # ...unless their centres sit within this share of a line height: then it is one row
+                        # however differently the engines read it. Measured on the bundled captures: every
+                        # same-row pair (an engine's fragment, a garbled second reading) was at <= 0.11,
+                        # every pair of different lines at >= 0.18
 CAPTION_REACH = 3.0     # a caption within this many body-line heights of a figure belongs to it
 FULL_WIDTH = 0.60       # a line wider than this share of the page spans the columns
 GUTTER_MIN_SHARE = 0.30  # a column needs at least this share of the narrow lines on its side
@@ -299,7 +307,9 @@ def build(res: OcrResult, markdown: str, size: tuple[int, int], page_id: str = "
         n = len(blk.text.split())
         idx = [mapping[i + k] for k in range(n) if i + k in mapping]
         text, source, heading, owner = blk.text, "ocr", 0, None
-        if len(idx) >= max(2, n // 2):            # enough of the line was placed to trust the span
+        # Enough of the line was placed to trust the span — or the line is one word the model read the
+        # same (a contents entry, a page number, a heading): two placed words can never come from one.
+        if len(idx) >= max(2, n // 2) or (n == 1 and len(idx) == 1 and a[i] == b_[idx[0]]):
             lo, hi = min(idx), max(idx) + 1
             text = " ".join(rw for _, rw, _ in md_words[lo:hi])
             owners = [bi for _, _, bi in md_words[lo:hi]]
@@ -328,15 +338,25 @@ def dedupe(lines: list[Line]) -> list[Line]:
     The cross-engine merge fills in lines one engine missed, and two engines box the same row of text
     slightly differently, so a page can carry two entries for one line. On a reflowed document that is
     invisible; on a facsimile they are drawn on top of each other. The longer reading wins, because a
-    fill is usually the shorter fragment.
+    fill is usually the shorter fragment. The texts have to agree as well as the boxes: two engines
+    reading one row say much the same thing, while two neighbouring rows of a skewed or curled page
+    overlap in their boxes and say different things (`SAME_LINE_TEXT`) — except that two boxes centred
+    on the same row are one line whatever the texts say (`SAME_ROW`): a garbled second reading does not
+    resemble the right one.
     """
+    from rapidfuzz import fuzz
+    norm = lambda x: " ".join(w for w in (_norm(v) for v in x.text.split()) if w)
     out: list[Line] = []
     for ln in sorted(lines, key=lambda x: (round(x.bbox[1], 3), x.bbox[0])):
         hit = None
         for kept in out:
             v = min(kept.bbox[1] + kept.bbox[3], ln.bbox[1] + ln.bbox[3]) - max(kept.bbox[1], ln.bbox[1])
             hx = min(kept.bbox[0] + kept.bbox[2], ln.bbox[0] + ln.bbox[2]) - max(kept.bbox[0], ln.bbox[0])
-            if v > 0.5 * min(kept.bbox[3], ln.bbox[3]) and hx > 0.5 * min(kept.bbox[2], ln.bbox[2]):
+            low = min(kept.bbox[3], ln.bbox[3])
+            centres = abs(kept.bbox[1] + kept.bbox[3] / 2 - ln.bbox[1] - ln.bbox[3] / 2)
+            if hx > 0.5 * min(kept.bbox[2], ln.bbox[2]) and (
+                    centres < SAME_ROW * low
+                    or (v > 0.5 * low and fuzz.partial_ratio(norm(kept), norm(ln)) >= SAME_LINE_TEXT)):
                 hit = kept
                 break
         if hit is None:

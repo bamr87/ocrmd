@@ -22,9 +22,10 @@ ocrmd export --doc austen --format md      # the built document: every page unde
 ocrmd export --doc austen --format txt     # plain text, one page after another behind a separator line
 ocrmd export --doc austen --format json    # one JSON object: metadata, every page's frontmatter, body, layout, extractions
 ocrmd export --doc austen --format jsonl   # one JSON object per page — for a search index, a RAG loader, an ETL tool
+ocrmd export --doc austen --format html    # every page digitized: its reading set cleanly as a page, figures included
 ```
 
-They land under `export/<slug>/` (or `--out`), are recorded in the inventory, and every one keeps the page ids so a consumer can come back to the photograph. The web UI offers the same four as downloads on every document. The text export does not silently resolve a disagreement: `ambitious[?ambiguous]` keeps both readings in-line (`flags="llm"` or `"ocr"` in the library API picks a side on purpose).
+They land under `export/<slug>/` (or `--out`), are recorded in the inventory, and every one keeps the page ids so a consumer can come back to the photograph. The web UI offers the same formats as downloads on every document. The `html` export is the page view's **digitized** tab for the whole document, in one self-contained file: every page's reading set cleanly as a page, with its figures embedded; no request leaves it, it prints one sheet per page, and find-in-page searches it. Open disagreements stay highlighted with both readings; a page no model has read yet is drawn from local OCR and says so. The text export does not silently resolve a disagreement: `ambitious[?ambiguous]` keeps both readings in-line (`flags="llm"` or `"ocr"` in the library API picks a side on purpose).
 
 ## Extracting structured data from a scanned book
 
