@@ -475,7 +475,7 @@ async function deleteDocument(slug, pages) {
 }
 
 /* ---------- page ---------- */
-let pageTab = "edit", imgKind = "flat", imgZoom = 1, reviewMode = false, digUnder = false;
+let pageTab = "edit", imgKind = "flat", imgZoom = 1, reviewMode = false;
 let sel = null, selPage = null, readout = null;   // the dragged rectangle, whose page, and what it read
 async function pageView(slug, seq) {
   const [p] = await Promise.all([api(`/api/documents/${encodeURIComponent(slug)}/pages/${seq}`), sinksStatus()]);
@@ -711,30 +711,30 @@ const IMG_HELP = {
   processed: "the cropped, rotated page as the LLM sees it",
   bin: "adaptive threshold; what older OCR engines were given",
   raw: "the untouched camera frame",
-  digitized: "the page's text, selectable, laid out where it was printed — reconciled lines, OCR-only lines and what only the model read, open disagreements highlighted",
+  digitized: "the page's text, read and reconciled, set cleanly as a page — selectable, copyable, searchable; open disagreements highlighted",
 };
 
 /* ---------- the digitized page (ocrmd/digitize.py) ---------- */
-/* The server renders the markup (one renderer for this view, a page opened on its own and the html
-   export); this fetches it, fits each line to its measured width, and offers the model for a page
-   that has none yet. */
+/* The server sets the page (one renderer for this view, a page opened on its own and the html export);
+   this fetches it, copies its plain text on request, and offers the model for a page that has none. */
 async function loadDigitized(slug, seq, p) {
   const wrap = $("#imgwrap"); if (!wrap) return;
   try {
-    const r = await fetch(`${p.digitized}?fragment=1${digUnder ? "&underlay=processed" : ""}`);
+    const r = await fetch(`${p.digitized}?fragment=1`);
     if (!r.ok) throw new Error(`digitized view: ${r.status} ${await r.text()}`);
     wrap.innerHTML = await r.text();
-    fitDigitized(wrap);
-    if (document.fonts) document.fonts.ready.then(() => fitDigitized(wrap));
-    const ocrOnly = (wrap.querySelector(".dlegend") || {}).dataset?.reading === "ocr";
+    const reading = (wrap.querySelector(".dlegend") || {}).dataset?.reading;
     const bar = $("#digbar");
     if (bar) {
-      bar.innerHTML = `<label title="lay the processed scan faintly under the text, to check one against the other"><input type="checkbox" id="digunder" ${digUnder ? "checked" : ""}> scan underneath</label>
+      bar.innerHTML = `<button class="small" id="digcopy" title="copy the page's text, without markup">Copy text</button>
         <a href="${p.digitized}" target="_blank" rel="noopener" title="a self-contained page you can save, print or search">open on its own ↗</a>
-        ${ocrOnly ? '<button class="small primary" id="digread" title="run the configured model on this page: its reading is reconciled with local OCR like any other">Read this page with the model</button>' : ""}
+        ${reading !== "reconciled" ? '<button class="small primary" id="digread" title="run the configured model on this page: its reading is reconciled with local OCR like any other">Read this page with the model</button>' : ""}
         <span class="right"></span><div id="digjob" style="flex-basis:100%"></div>`;
-      $("#digunder").onchange = (e) => { digUnder = e.target.checked; loadDigitized(slug, seq, p); };
-      if (ocrOnly) $("#digread").onclick = () => runJob("verify", slug, { pages: [seq] }, $("#digjob"));
+      $("#digcopy").onclick = async () => {
+        try { const d = await api(p.digitized.replace(/\.html$/, "")); await navigator.clipboard.writeText(d.text); toast("page text copied", "ok"); }
+        catch (e) { toast(e.message, "err"); }
+      };
+      if (reading !== "reconciled") $("#digread").onclick = () => runJob("verify", slug, { pages: [seq] }, $("#digjob"));
     }
     wrap.onclick = (e) => {             // a highlighted disagreement leads to the choice in the edit tab
       const m = e.target.closest && e.target.closest("mark.dflag");
@@ -791,7 +791,7 @@ function renderSelbar(slug, seq) {
     bar.innerHTML = imgKind === "raw"
       ? '<span class="muted">Switch to the flat or processed view to select a region.</span>'
       : imgKind === "digitized"
-        ? '<span class="muted">Select the text to copy it. Hover a line to see where its text came from; click a highlighted word to jump to that disagreement. Switch to flat or processed to box a region.</span>'
+        ? '<span class="muted">Select or copy the text. A highlighted word is an open disagreement: hover for both readings, click to jump to it. Switch to flat or processed to box a region.</span>'
         : '<span class="muted">Drag a box on the page to read that region on its own.</span>';
     return;
   }

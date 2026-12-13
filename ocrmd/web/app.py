@@ -450,10 +450,10 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
         except FileNotFoundError as e:
             raise HTTPException(404, str(e)) from e
 
-    # --- the digitized page: its text where it was printed ------------------------------------------
+    # --- the digitized page: its reading, set cleanly as a page -------------------------------------
     @app.get("/api/documents/{slug}/pages/{seq}/digitized")
     def api_digitized(slug: str, seq: int):
-        """The page as drawn text (ocrmd/digitize.py), as data: every line's text, box, source and open flags."""
+        """The page's reading as data (ocrmd/digitize.py): its plain text, where it came from, open flags."""
         _slug(slug)
         row = page_row(slug, seq)
         try:
@@ -462,10 +462,9 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
             raise HTTPException(404, str(e)) from e
 
     @app.get("/api/documents/{slug}/pages/{seq}/digitized.html", response_class=HTMLResponse)
-    def api_digitized_html(slug: str, seq: int, fragment: bool = False, underlay: str = ""):
-        """The page as drawn text, selectable. `fragment=1` is the page view's markup (it brings the
-        stylesheet and the fit script); without it, a self-contained page to open, save or print.
-        `underlay=processed|flat` lays the scan faintly underneath, to check the text against it."""
+    def api_digitized_html(slug: str, seq: int, fragment: bool = False):
+        """The page's reading set as a clean page (ocrmd/digitize.py). `fragment=1` is the page view's markup
+        (it brings the stylesheet); without it, a self-contained page to open, save or print."""
         _slug(slug)
         row = page_row(slug, seq)
         try:
@@ -473,9 +472,11 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
         except FileNotFoundError as e:
             raise HTTPException(404, str(e)) from e
         if fragment:
-            under = f"/api/documents/{slug}/pages/{seq}/image/{underlay}" if underlay in ("processed", "flat") else None
+            def figure(asset: str) -> str | None:     # documents/<slug>/figures/<pid>-<n>.png -> the figure route
+                m = re.search(r"-(\d+)\.png$", asset)
+                return f"/api/documents/{slug}/pages/{seq}/figures/{m.group(1)}.png" if m and asset in d.figures else None
             asks = f"{s.provider}/{provider_model(s, s.provider, s.model)}"
-            return HTMLResponse(digitize_mod.fragment(d, under, reading_with=asks))
+            return HTMLResponse(digitize_mod.fragment(d, figure, reading_with=asks))
         return HTMLResponse(digitize_mod.standalone([d], f"{slug} · page {seq:04d}"))
 
     @app.put("/api/documents/{slug}/pages/{seq}/layout")

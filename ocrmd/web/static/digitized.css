@@ -1,41 +1,56 @@
-/* The digitized page (ocrmd/digitize.py): text drawn where it was printed. Shared by the page view and
-   the standalone / exported HTML, which inlines this file. Positions are page fractions; type sizes are
-   container-width units, so the page scales as one piece when it is zoomed. */
-.dpage { position: relative; width: 100%; container-type: inline-size; overflow: hidden;
-  background: #fdfdfb; color: #141414; font-family: "Times New Roman", Times, Georgia, serif;
-  box-shadow: 0 0 0 1px #d9d6cf, 0 1px 6px rgba(0,0,0,.25); }
-.dpage .dunder { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .22;
-  pointer-events: none; user-select: none; }
-.dpage .dl { position: absolute; white-space: pre; overflow: visible; }
-.dpage .dl > span { display: inline-block; white-space: pre; transform-origin: 0 50%; }
-.dpage .dh { font-weight: 700; }
-.dpage .docr { color: #5d4b1c; text-decoration: underline dotted #b39b5c; }
-.dpage .dmodel { color: #1a56b8; outline: 1px dashed rgba(26,86,184,.45); outline-offset: 1px;
-  background: rgba(26,86,184,.05); }
-.dpage mark.dflag { background: #ffd54a; color: inherit; border-radius: 2px; }
-.dpage .dfig { position: absolute; display: flex; align-items: center; justify-content: center;
-  border: 1px dashed #b8b4aa; color: #8a867c; font: 11px system-ui, sans-serif; user-select: none;
-  background: repeating-linear-gradient(45deg, transparent 0 8px, rgba(0,0,0,.025) 8px 16px); }
-.dpage .dfig span { padding: 2px 6px; background: #fdfdfb; border-radius: 3px; max-width: 90%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dlegend { font: 12px/1.7 system-ui, sans-serif; color: #8b8f98; margin: 0 0 6px; }
+/* The digitized page (ocrmd/digitize.py): the page's reading set cleanly, like an e-book page. Shared by the
+   page view and the standalone / exported HTML, which inlines this file. The page is a size container,
+   so the type scales with the sheet when the view is zoomed. */
+.dpage { container-type: inline-size; box-sizing: border-box; padding: 7% 8% 6%; border-radius: 2px;
+  background: #fffefb; color: #1c1b19; box-shadow: 0 0 0 1px #ddd8cc, 0 2px 10px rgba(0,0,0,.28);
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Bitstream Charter", Georgia, serif; }
+.dbody { font-size: calc(1.05cqw + 8.5px); line-height: 1.6; max-width: 38em; margin: 0 auto;
+  text-wrap: pretty; overflow-wrap: break-word; hyphens: manual; }
+.dbody > :first-child { margin-top: 0; }
+.dbody p { margin: 0 0 .8em; }
+.dbody h2, .dbody h3, .dbody h4, .dbody h5, .dbody h6 { line-height: 1.25; font-weight: 600;
+  margin: 1.1em 0 .55em; break-after: avoid; }
+.dbody h2 { font-size: 1.55em; letter-spacing: .005em; }
+.dbody h3 { font-size: 1.28em; }
+.dbody h4 { font-size: 1.1em; }
+.dbody h5, .dbody h6 { font-size: 1em; font-variant: small-caps; letter-spacing: .03em; }
+.dbody ul, .dbody ol { margin: 0 0 .8em; padding-left: 1.5em; }
+.dbody li { margin: 0 0 .25em; }
+.dbody blockquote { margin: .9em 0; padding: .55em .95em; border-left: 3px solid #d6cfbf; background: #f7f4ec;
+  break-inside: avoid; }
+.dbody table { border-collapse: collapse; margin: .5em 0 1em; font-size: .93em; break-inside: avoid; }
+.dbody th, .dbody td { padding: .28em .75em; border-bottom: 1px solid #e4dfd3; vertical-align: top; }
+.dbody th { border-bottom: 1.5px solid #b9b2a2; font-weight: 600; }
+.dbody figure { margin: 1em 0; text-align: center; break-inside: avoid; }
+.dbody figure img { max-width: 100%; height: auto; border-radius: 2px; }
+.dbody figcaption, .dbody .dcaption { font-size: .88em; font-style: italic; color: #5a564e; text-align: center; margin-top: .35em; }
+.dbody .dfigmark { color: #8a8477; font-style: italic; text-align: center; font-size: .9em; }
+.dbody .dmath { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", serif; }
+.dbody .dmath-block { text-align: center; margin: .7em 0; white-space: pre-wrap;
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", serif; }
+.dbody pre, .dbody code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; }
+.dbody pre { white-space: pre-wrap; background: #f6f3eb; padding: .6em .8em; border-radius: 3px; }
+.dbody .dnote { font-size: .86em; color: #47443e; }
+.dbody .dfn { font-size: .68em; line-height: 0; }
+.dbody .dempty { color: #9a9488; font-style: italic; text-align: center; }
+.dbody mark.dflag { color: inherit; background: rgba(255, 210, 60, .3); border-bottom: 2px solid #e8ad00;
+  padding: 0 1px; cursor: help; }
+.drun { font-size: calc(.62cqw + 7px); letter-spacing: .12em; text-transform: uppercase; color: #8a8477;
+  text-align: center; margin: 0 0 2.2em; }
+.dfolio { font-size: calc(.75cqw + 7.5px); color: #6f6a5f; text-align: center; margin: 2.2em 0 0; }
+.dlegend { font: 12px/1.7 system-ui, sans-serif; color: #8b8f98; margin: 0 0 8px; }
 .dlegend .mono { font-family: ui-monospace, Menlo, monospace; }
-.dlegend .key { display: inline-block; padding: 0 6px; border-radius: 3px; margin: 0 2px; color: #c9ccd3; }
-.dlegend .key.dmodel { color: #7fa8ee; outline: 1px dashed rgba(127,168,238,.6); }
-.dlegend .key.docr { text-decoration: underline dotted #b39b5c; }
-.dlegend .key.dflagkey { background: #ffd54a; color: #222; }
-.dlegend .docr-note { color: #e0b54a; }
-/* standalone file: a light page per sheet */
-.dstandalone { max-width: 920px; margin: 24px auto; padding: 0 16px; background: #eceae4;
+.dlegend .key.dflagkey { background: rgba(255, 210, 60, .85); color: #222; padding: 0 6px; border-radius: 3px; }
+.dlegend .dwarn { color: #e0b54a; }
+/* a standalone file: one light sheet per page */
+.dstandalone { max-width: 820px; margin: 28px auto; padding: 0 16px; background: #ebe8e1;
   font-family: system-ui, sans-serif; color: #222; }
-.dstandalone h1 { font-size: 18px; }
-.dstandalone .dsheet { margin: 0 0 36px; }
-.dstandalone .dhead { font-size: 13px; font-weight: 600; color: #444; margin: 0 0 4px; }
+.dstandalone h1 { font-size: 19px; }
+.dstandalone .dsheet { margin: 0 0 40px; }
+.dstandalone .dhead { font-size: 13px; font-weight: 600; color: #444; margin: 0 0 2px; }
 .dstandalone .dstatus { font-weight: 400; color: #777; }
-.dstandalone .dlegend { color: #555; }
-.dstandalone .dlegend .key { color: #333; }
-.dstandalone .dlegend .key.dmodel { color: #1a56b8; outline-color: rgba(26,86,184,.45); }
-.dstandalone .dlegend .docr-note { color: #8a5a00; }
-@media print { .dstandalone { background: none; max-width: none; margin: 0; }
-  .dstandalone .dsheet { break-after: page; } .dlegend { display: none; }
-  .dpage { box-shadow: none; } .dpage .dmodel { outline: none; background: none; } }
+.dstandalone .dlegend { color: #5f5b53; }
+.dstandalone .dlegend .dwarn { color: #8a5a00; }
+@media print { .dstandalone { background: none; max-width: none; margin: 0; padding: 0; }
+  .dstandalone .dsheet { break-after: page; margin: 0; } .dstandalone h1, .dhead, .dlegend { display: none; }
+  .dpage { box-shadow: none; padding: 0; } .dbody mark.dflag { background: none; } }

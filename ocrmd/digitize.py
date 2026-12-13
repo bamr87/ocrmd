@@ -1,53 +1,47 @@
-"""The digitized page: its reconciled text, selectable, laid out where each line was printed.
+"""The digitized page: what the page says, set cleanly as a page to read.
 
 The four image views of a page — flat, processed, bin, raw — are pictures of paper. This is the fifth
-view, and the first one made of text: every line of the page model (`layout.py`) drawn at the box it
-was photographed in, sized to the type and squeezed to the width the line actually occupied, as real
-text a reader can select, copy and search. It is what a searchable PDF's hidden text layer is, made
-visible, and it answers "what did ocrmd make of this page" with the page's own shape rather than a
-reflowed column of Markdown.
+view, and the first one made of text: the page's reconciled reading typeset as a clean page, the way
+an e-book shows a printed book. Headings, paragraphs, lists, tables, captions and footnotes keep their
+roles; each figure is the crop of the photograph at the place it sits in the reading; the running head
+stands at the top and the printed page number at the foot. It is not a facsimile. An earlier version
+held every line to the box it was photographed in, and on camera pages (skewed, curled, two engines
+boxing one row differently) that made a page harder to read than the scan; `reconstruct` already makes
+the facsimile. It is one column, ragged right, whatever the paper did: the model reads a multi-column
+page in order, the page model's column count is a guess on camera pages (it said two for a one-column
+page with a cut-off margin), and narrow justified columns open gaps between words. It is real text:
+it selects, copies and searches.
 
-Nothing is decided here. The text is the page model's: reconciled where the model's reading could be
-matched to a line, local OCR's where it could not, and — marked as such, in a different colour — what
-the model read on lines no engine produced, at a position that is estimated, not measured
-(`Layout.unplaced`). Open disagreements stay open: each `==[…]==` mark is found on its line
-(`pipeline.locate_flags`, the same lookup the image overlay uses) and highlighted with both readings,
-never resolved. A page with no model reading yet is drawn from local OCR alone and says so.
-
-It is derived like the flat rendering and the exports: no stage, no version, nothing written. One
-renderer serves the page view's fifth tab (`fragment`), a page opened on its own and the whole-document
-`html` export (`standalone`); the layout rules live in `web/static/digitized.css` and the small script
-that fits each line to its measured width in `web/static/digitized.js`, inlined into a standalone file
-so it works offline.
+Nothing is decided here. The text is the page file's body — reconciled by the pipeline, with a
+person's edits — so a disagreement still open stays open: `==[…]==` is drawn as a quiet highlight
+carrying both readings, never resolved. A page no model has read is set from local OCR and says so;
+a page whose model reading came back empty (marked suspect) shows local OCR's text under that warning
+rather than a blank sheet. It is derived like the flat rendering and the exports: no stage, no
+version, nothing written. One renderer serves the page view's fifth tab (`fragment`), a page opened on
+its own and the whole-document `html` export (`standalone`); the type lives in
+`web/static/digitized.css`, inlined into a standalone file so it works offline.
 """
 from __future__ import annotations
-import html
-from dataclasses import asdict, dataclass, field
+import base64, html, re
+from dataclasses import dataclass, field
 from importlib.resources import files
+from pathlib import Path
 
 from .config import Settings
-from .layout import Layout, Line, _norm, build as build_layout
-from .ocr import OcrResult
+from .layout import parse_markdown
 from .store import Store
-from . import pipeline, render
+from . import pipeline, render, review
 
-SOURCES = {
-    "reconciled": "the model's reading, matched to the line local OCR found here",
-    "ocr": "local OCR's reading: the model's text could not be matched to this line",
-    "model": "read by the model only: no OCR line was found here, so the position is estimated",
-}
-
-
-@dataclass
-class DLine:
-    """One line as drawn: the text, its box (x, y, w, h as page fractions), where the text came from."""
-    text: str
-    bbox: list[float]
-    source: str                        # reconciled | ocr | model
-    heading: int = 0
-    size: float = 0.0                  # type size as a share of the page height
-    flags: list[dict] = field(default_factory=list)   # {n, start, end, ocr, llm}: word ranges in text.split()
-    block_end: bool = False            # the last line of its paragraph, heading, list…: a blank line follows in a copy
+_FIG = re.compile(r"^\s*!\[(?P<alt>[^\]]*)\]\((?P<src>[^)]*)\)\s*$")
+# A figure the page model found as leftover ink is shown only when it looks like a picture: captioned by
+# the model, or inside the page (EDGE clear of every side) and at least MIN_W x MIN_H of it. On the 19
+# pages of the bundled captures read by qwen3-vl 8B, the detector found 17 regions and the model reported
+# none; 16 were strips along an edge (the desk, a shadow, the paper's edge) and the one that was a
+# picture was captioned. The crops stay on disk and in the page file; a reading view just does not
+# draw a strip of desk as if it were an illustration.
+EDGE, MIN_W, MIN_H = 0.02, 0.08, 0.06
+SHORT_LINE = 60      # a paragraph of several lines this short is line-structured (contents, an address, verse)
+_LIST_ITEM = re.compile(r"^\s{0,3}(?P<mark>[-*+]|\d+[.)])\s+(?P<text>.*)$")
 
 
 @dataclass
@@ -55,226 +49,252 @@ class Digitized:
     document: str
     sequence: int
     page_id: str
-    width: int
-    height: int
     status: str
-    reading: str                       # reconciled (a model read the page) | ocr (local OCR only, so far)
-    geometry: str                      # measured (lines where they were photographed) | none (no image: one column)
-    provider: str | None               # who gave the model reading, from the page file
+    reading: str                       # reconciled (a model read it) | ocr (local OCR only, so far) | none
+    provider: str | None
     model: str | None
-    lines: list[DLine]
-    figures: list[dict]                # {bbox, caption}
-    unlocated_flags: list[int]         # open flags whose reading no line carries; listed, not drawn
+    body: str                          # the Markdown set on the page
+    language: str = "en"               # for hyphenation and the screen reader
+    running_head: str | None = None
+    page_label: str | None = None
+    note: str | None = None            # said above the page: why the text is what it is
+    flags: dict[int, tuple[str, str]] = field(default_factory=dict)   # n -> (ocr, llm), the open ones
+    figures: dict[str, Path] = field(default_factory=dict)            # asset name -> file
 
     @property
-    def counts(self) -> dict:
-        c = {k: 0 for k in SOURCES}
-        for ln in self.lines:
-            c[ln.source] += 1
-        return c | {"flags": sum(len(ln.flags) for ln in self.lines) + len(self.unlocated_flags)}
+    def open_flags(self) -> int:
+        return len(self.flags)
 
     def as_dict(self) -> dict:
-        return asdict(self) | {"counts": self.counts}
-
-
-def _size(ln: Line, body: float) -> float:
-    """Type size from the box, clamped around the page's median line as the facsimile does
-    (`reconstruct.to_svg`): engines box one row of text differently — with or without descenders."""
-    h = ln.bbox[3]
-    h = max(h, body) if ln.heading else min(max(h, body * 0.75), body * 1.6)
-    return h * 0.78
-
-
-def _fit_sizes(lines: list[DLine]) -> None:
-    """Keep each line's type smaller than the gap to its nearest neighbour above or below. On a skewed
-    or curled page the boxes are taller than the lines are apart (a slanted row's upright box takes in
-    its slope), and type sized from the box alone runs into the next line."""
-    for a in lines:
-        ca, gap = a.bbox[1] + a.bbox[3] / 2, None
-        for b in lines:
-            if b is a or min(a.bbox[0] + a.bbox[2], b.bbox[0] + b.bbox[2]) <= max(a.bbox[0], b.bbox[0]):
-                continue
-            d = abs(b.bbox[1] + b.bbox[3] / 2 - ca)
-            if d > 0.25 * min(a.bbox[3], b.bbox[3]) and (gap is None or d < gap):
-                gap = d
-        if gap:
-            a.size = round(min(a.size, gap * 0.85), 5)
-
-
-def _order(lay: Layout) -> list[Line]:
-    """Measured lines in reading order, each estimated line right after the measured line it follows:
-    the last one above it whose horizontal extent it shares (or the end, when none does)."""
-    out = list(lay.lines)
-    for u in lay.unplaced:
-        ux0, ux1 = u.bbox[0], u.bbox[0] + u.bbox[2]
-        at = None
-        for k, ln in enumerate(out):
-            x0, x1 = ln.bbox[0], ln.bbox[0] + ln.bbox[2]
-            if ln.bbox[1] <= u.bbox[1] + 1e-6 and min(x1, ux1) > max(x0, ux0) - 0.02:
-                at = k
-        out.insert(len(out) if at is None else at + 1, u)
-    return out
-
-
-def _window(line: DLine, want: list[str], start: int = 0) -> int | None:
-    """Where the words `want` sit on `line`, from word `start` on, not overlapping a flag already there."""
-    words = [_norm(w) for w in line.text.split()]
-    taken = {i for fl in line.flags for i in range(fl["start"], fl["end"])}
-    for i in range(start, len(words) - len(want) + 1):
-        if words[i:i + len(want)] == want and not taken & set(range(i, i + len(want))):
-            return i
-    return None
-
-
-def _mark(lines: list[DLine], flags: list[dict]) -> list[int]:
-    """Attach each open flag to the words on a line that carry it; return the ones no line carries.
-
-    The model's reading is looked for first; on a line that kept local OCR's text (the model's words
-    could not be matched to it) the OCR reading is what is drawn, so that is looked for there. Flags are
-    numbered in reading order, so the search starts on the line `locate_flags` found and then walks
-    forward from the previous flag before wrapping round — a short reading like "is" is otherwise
-    found in the first line that happens to contain it."""
-    missed, cur_line, cur_word = [], 0, 0
-    for f in sorted(flags, key=lambda f: f["n"]):
-        located = next((k for k, ln in enumerate(lines) if f.get("bbox") and ln.bbox == f["bbox"]), None)
-        hit = None
-        for reading, only in ((f.get("llm"), None), (f.get("ocr"), "ocr")):
-            want = [w for w in (_norm(x) for x in (reading or "").split()) if w]
-            if not want:
-                continue
-            order = ([located] if located is not None else []) + list(range(cur_line, len(lines))) + list(range(cur_line))
-            for k in order:
-                if only and lines[k].source != only:
-                    continue
-                at = _window(lines[k], want, cur_word if k == cur_line and k != located else 0)
-                if at is not None:
-                    hit = (k, at, len(want)); break
-            if hit:
-                break
-        if hit is None:
-            missed.append(f["n"]); continue
-        k, at, n = hit
-        lines[k].flags.append({"n": f["n"], "start": at, "end": at + n, "ocr": f.get("ocr"), "llm": f.get("llm")})
-        cur_line, cur_word = k, at + n
-    return missed
+        return {"document": self.document, "sequence": self.sequence, "page_id": self.page_id, "status": self.status,
+                "reading": self.reading, "provider": self.provider, "model": self.model, "language": self.language,
+                "running_head": self.running_head, "page_label": self.page_label, "note": self.note,
+                "open_flags": self.open_flags, "text": plain_text(self.body)}
 
 
 def digitize(s: Settings, st: Store, page) -> Digitized:
-    """The page as drawn text. Reads the page model (rebuilt from the artifacts when stale, which is
-    local and free) and the page file; writes nothing of its own."""
+    """The page's reading and what is needed to set it. Reads the page file (and, for an empty reading, the
+    OCR artifacts); writes nothing."""
     path = render.page_path(s.documents / page["document"], page["sequence"])
     fm, body = render.read_page(path) if path.exists() else ({}, "")
     llm = fm.get("llm") or {}
+    ctx = fm.get("context") or {}
+    note = None
+    if not body.strip():
+        try:      # an empty reading (a model that would not guess) is not an empty page
+            body = pipeline._ocr_only_markdown(pipeline.run_ocr(s, st, page))
+            if body.strip():
+                note = "the model returned no text for this page, so this is local OCR's reading, unchecked"
+        except FileNotFoundError:
+            pass
+    figs = {}
+    fdir = pipeline.figures_dir(s, page["document"])
+    for f in ((fm.get("references") or {}).get("figures") or []):
+        if isinstance(f, dict) and f.get("asset") and (fdir / f["asset"]).exists() and worth_showing(f):
+            figs[f["asset"]] = fdir / f["asset"]
+    return Digitized(document=page["document"], sequence=page["sequence"], page_id=page["id"], status=page["status"],
+                     reading="reconciled" if llm else ("ocr" if body.strip() else "none"),
+                     provider=llm.get("provider"), model=llm.get("model"), body=body,
+                     language=str(fm.get("language") or "en"),
+                     running_head=ctx.get("running_head") or None, page_label=fm.get("page_label") or None, note=note,
+                     flags={f.n: (f.ocr, f.llm) for f in review.parse_flags(body)}, figures=figs)
+
+
+def worth_showing(figure: dict) -> bool:
+    """A detected figure is a picture, not a patch of desk: the model captioned it, or it sits inside the page."""
+    if figure.get("caption"):
+        return True
     try:
-        lay, geometry = pipeline.page_layout(s, st, page), "measured"
-    except FileNotFoundError:          # no processed image to measure: the text, set in one column
-        w = page["width_px"] or 1000
-        lay = build_layout(OcrResult(text="", blocks=[], mean_confidence=0.0, engine="none"), body,
-                           (w, int(w * 1.414)), page["id"])
-        geometry = "none"
-    body_h = lay.body_size
-    ends = {id(b.lines[-1]) for b in lay.blocks if b.lines}
-    lines = [DLine(text=ln.text, bbox=[round(v, 5) for v in ln.bbox], source=ln.source, heading=ln.heading,
-                   size=round(_size(ln, body_h), 5), block_end=id(ln) in ends)
-             for ln in _order(lay) if ln.text.strip() and ln.bbox[2] > 0 and ln.bbox[3] > 0]
-    if not llm:      # no model has read the page: its body is local OCR's own text, so every line is OCR's
-        for ln in lines:
-            ln.source = "ocr"
-    _fit_sizes(lines)
-    flags = pipeline.locate_flags(lay, body)
-    for f in flags:
-        if f.get("bbox"):
-            f["bbox"] = [round(v, 5) for v in f["bbox"]]
-    missed = _mark(lines, flags)
-    figures = [{"bbox": [round(v, 5) for v in b.bbox], "caption": b.caption} for b in lay.figures]
-    return Digitized(document=page["document"], sequence=page["sequence"], page_id=page["id"], width=lay.width,
-                     height=lay.height, status=page["status"], reading="reconciled" if llm else "ocr", geometry=geometry,
-                     provider=llm.get("provider"), model=llm.get("model"), lines=lines, figures=figures,
-                     unlocated_flags=missed)
+        x, y, w, h = (float(v) for v in figure.get("bbox") or ())
+    except (TypeError, ValueError):
+        return False
+    return (x >= EDGE and y >= EDGE and x + w <= 1 - EDGE and y + h <= 1 - EDGE and w >= MIN_W and h >= MIN_H)
+
+
+def plain_text(body: str) -> str:
+    """The body as text a person would paste: markup gone, an open flag reduced to the model's reading."""
+    t = review.MARK_RE.sub(lambda m: m.group("llm"), body)
+    t = re.sub(r"(?m)^\[\^ocrmd-\d+\]:.*\n?", "", t)
+    t = re.sub(r"\[\^[^\]]+\]", "", t)
+    t = re.sub(r"(?m)^\s*!\[[^\]]*\]\([^)]*\)\s*$\n?", "", t)
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", t)
+    t = re.sub(r"(\*\*|__|`)(.+?)\1", r"\2", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip() + "\n"
 
 
 # --- HTML ------------------------------------------------------------------------------------------
-def _pct(v: float) -> str:
-    return f"{v * 100:.3f}%"
+def _inline(text: str, flags: dict[int, tuple[str, str]]) -> str:
+    """One line of the dialect as HTML: emphasis, code, inline math, footnote refs, links reduced to their
+    text — and an open flag as a highlight that carries both readings."""
+    t = html.escape(text, quote=False)
+
+    def flag(m: re.Match) -> str:
+        n = int(m.group("n"))
+        ocr, llm = flags.get(n, ("", m.group("llm")))
+        tip = html.escape(f"disagreement {n}: OCR read “{ocr}”, the model read “{llm}” — unresolved", quote=True)
+        return f'<mark class="dflag" data-n="{n}" title="{tip}">{m.group("llm")}</mark>'
+    t = review.MARK_RE.sub(flag, t)
+    t = re.sub(r"\[\^([^\]]+)\]", r'<sup class="dfn">\1</sup>', t)
+    t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", "", t)
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+    t = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: f"<strong>{m.group(1) or m.group(2)}</strong>", t)
+    t = re.sub(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])|(?<![_\w])_([^_\n]+)_(?![_\w])",
+               lambda m: f"<em>{m.group(1) or m.group(2)}</em>", t)
+    t = re.sub(r"(?<![\\$])\$([^$\n]+)\$", r'<span class="dmath">\1</span>', t)
+    return t
 
 
-def _line_html(ln: DLine, ratio: float) -> str:
-    """One line: a box in page fractions, the type in container-width units so it scales with the page."""
-    x, y, w, h = ln.bbox
-    words = ln.text.split()
-    marks = {fl["start"]: fl for fl in ln.flags}
-    parts, i = [], 0
-    while i < len(words):
-        fl = marks.get(i)
-        if fl:
-            shown = html.escape(" ".join(words[fl["start"]:fl["end"]]))
-            tip = html.escape(f"disagreement {fl['n']}: OCR read “{fl['ocr'] or ''}”, the model read "
-                              f"“{fl['llm'] or ''}” — unresolved", quote=True)
-            parts.append(f'<mark class="dflag" data-n="{fl["n"]}" title="{tip}">{shown}</mark>')
-            i = fl["end"]
+def _list(text: str, flags) -> str:
+    items, ordered = [], False
+    for line in text.splitlines():
+        m = _LIST_ITEM.match(line)
+        if m:
+            ordered = ordered or m.group("mark")[0].isdigit()
+            items.append(m.group("text"))
+        elif items:
+            items[-1] += " " + line.strip()
+    tag = "ol" if ordered else "ul"
+    return f"<{tag}>" + "".join(f"<li>{_inline(i, flags)}</li>" for i in items) + f"</{tag}>"
+
+
+def _table(text: str, flags) -> str:
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in text.splitlines() if ln.strip()]
+    if not rows:
+        return ""
+    head, rest = rows[0], rows[1:]
+    th = "".join(f"<th>{_inline(c, flags)}</th>" for c in head)
+    trs = "".join("<tr>" + "".join(f"<td>{_inline(c, flags)}</td>" for c in r) + "</tr>" for r in rest)
+    return f'<table><thead><tr>{th}</tr></thead><tbody>{trs}</tbody></table>'
+
+
+def _figure(text: str, figure_src, shown: set[str]) -> str:
+    """A figure reference: the crop, when there is one worth showing; the model's own placeholder for a
+    picture it saw, as a quiet marker, when no crop stands for it; nothing for a patch of desk."""
+    m = _FIG.match(text)
+    if not m:
+        return ""
+    alt, src = m.group("alt").strip(), m.group("src")
+    key = alt.lower() or "figure"
+    if "/" in src or src.lower().endswith((".png", ".jpg", ".jpeg")):         # one of the page's crops
+        url = figure_src(src.rsplit("/", 1)[-1]) if figure_src else None
+        if not url:
+            return ""
+        shown.add(key)
+        cap = "" if key in ("figure",) or re.fullmatch(r"figure \d+", key) else f"<figcaption>{html.escape(alt)}</figcaption>"
+        return f'<figure><img src="{html.escape(url, quote=True)}" alt="{html.escape(alt or "figure", quote=True)}">{cap}</figure>'
+    if key in shown:                                  # the model's placeholder for a crop already drawn
+        return ""
+    shown.add(key)
+    return f'<p class="dfigmark">[{html.escape(alt or "figure")}]</p>'
+
+
+_HEADING = re.compile(r"^\s*#{1,6}\s+")
+_FENCE = re.compile(r"^```[^\n]*\n?|```\s*$")
+
+
+def body_html(body: str, flags: dict[int, tuple[str, str]], figure_src=None) -> str:
+    """The page body as clean HTML, block by block, in the roles the dialect gives them (`layout.parse_markdown`,
+    the same parser the page model uses)."""
+    out, shown = [], set()
+    for b in parse_markdown(body):
+        text = b.text
+        if b.role == "heading":
+            level = min(6, b.level + 1)
+            out.append(f"<h{level}>{_inline(_HEADING.sub('', text), flags)}</h{level}>")
+        elif b.role == "list":
+            out.append(_list(text, flags))
+        elif b.role == "table":
+            out.append(_table(text, flags))
+        elif b.role == "figure":
+            out.append(_figure(text, figure_src, shown))
+        elif b.role in ("quote", "caption"):
+            inner = " ".join(re.sub(r"^\s{0,3}>\s?", "", ln) for ln in text.splitlines())
+            out.append(f"<blockquote>{_inline(inner, flags)}</blockquote>" if b.role == "quote"
+                       else f'<p class="dcaption">{_inline(inner, flags)}</p>')
+        elif b.role == "math":
+            out.append(f'<div class="dmath-block">{html.escape(text.strip().strip("$").strip())}</div>')
+        elif b.role == "code":
+            out.append(f"<pre>{html.escape(_FENCE.sub('', text))}</pre>")
+        elif b.role == "footnote":
+            m = re.match(r"\s*\[\^([^\]]+)\]:\s*(.*)", text, re.S)
+            out.append(f'<p class="dnote"><sup class="dfn">{html.escape(m.group(1))}</sup> {_inline(m.group(2), flags)}</p>'
+                       if m else f'<p class="dnote">{_inline(text, flags)}</p>')
         else:
-            parts.append(html.escape(words[i])); i += 1
-    cls = f"dl d{ln.source}" + (f" dh dh{ln.heading}" if ln.heading else "")
-    size = ln.size * ratio * 100                      # share of the page height -> container-width units
-    lh = h * ratio * 100
-    return (f'<div class="{cls}" title="{html.escape(SOURCES[ln.source], quote=True)}" '
-            f'style="left:{_pct(x)};top:{_pct(y)};width:{_pct(w)};height:{_pct(h)};'
-            f'font-size:{size:.3f}cqw;line-height:{lh:.3f}cqw"><span>{" ".join(parts)}</span>'
-            # Boxes placed absolutely give a selection no line breaks of their own ("shouldnote that"):
-            # a break after each line, and a blank line after each block, keep a copy's lines and
-            # paragraphs. They render nothing: the box ends where its text does.
-            f'<br>{"<br>" if ln.block_end else ""}</div>')
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+            short = sorted(len(ln) for ln in lines)[len(lines) // 2] < SHORT_LINE if lines else False
+            # the model joins a prose paragraph into one line; several short lines are the page's own breaks
+            sep = "<br>" if len(lines) > 1 and short else " "
+            out.append(f"<p>{sep.join(_inline(ln, flags) for ln in lines)}</p>")
+    return "\n".join(x for x in out if x)
 
 
 def legend(d: Digitized, reading_with: str | None = None) -> str:
-    c = d.counts
-    if d.reading == "ocr":
-        src = ('<b class="docr-note">local OCR only</b> — no model has read this page yet'
-               + (f"; it would be read by <span class=\"mono\">{html.escape(reading_with)}</span>" if reading_with else ""))
+    if d.reading == "reconciled" and d.note:
+        src = (f'<b class="dwarn"><span class="mono">{html.escape(f"{d.provider}/{d.model}")}</span> returned no text '
+               "for this page</b> — this is local OCR's reading, unchecked")
+    elif d.reading == "reconciled":
+        src = f'Read by local OCR and <span class="mono">{html.escape(f"{d.provider}/{d.model}")}</span>, reconciled'
+    elif d.reading == "ocr":
+        src = ('<b class="dwarn">Local OCR only</b> — no model has read this page yet'
+               + (f'; it would be read by <span class="mono">{html.escape(reading_with)}</span>' if reading_with else ""))
     else:
-        src = f'read by local OCR and <span class="mono">{html.escape(f"{d.provider}/{d.model}")}</span>, reconciled'
-    bits = [f'<span class="key dreconciled">{c["reconciled"]} reconciled</span>',
-            f'<span class="key docr">{c["ocr"]} OCR only</span>',
-            f'<span class="key dmodel">{c["model"]} model only (position estimated)</span>',
-            f'<span class="key dflagkey">{c["flags"]} open disagreement(s)</span>']
-    extra = (f' · flag(s) {", ".join(str(n) for n in d.unlocated_flags)} not located on a line'
-             if d.unlocated_flags else "")
-    if d.geometry == "none":
-        extra += " · no page image to measure, so the text is set in one column"
-    return (f'<div class="dlegend" data-reading="{d.reading}">{src}. {" ".join(bits)}{extra}</div>')
+        src = '<b class="dwarn">No text</b> — nothing on this page was read'
+    if d.note and d.reading != "reconciled":
+        src += f' · <b class="dwarn">{html.escape(d.note)}</b>'
+    if d.open_flags:
+        src += (f' · <span class="key dflagkey">{d.open_flags} open disagreement{"s" if d.open_flags != 1 else ""}</span>'
+                " — hover one for both readings")
+    return f'<div class="dlegend" data-reading="{d.reading}">{src}</div>'
 
 
-def fragment(d: Digitized, underlay: str | None = None, reading_with: str | None = None) -> str:
-    """The page box with its lines: for the page view, which brings the stylesheet and the fit script."""
-    ratio = d.height / d.width if d.width else 1.414
-    out = [legend(d, reading_with),
-           f'<div class="dpage" style="aspect-ratio:{d.width} / {d.height}" data-page="{html.escape(d.page_id)}">']
-    if underlay:
-        out.append(f'<img class="dunder" src="{html.escape(underlay, quote=True)}" alt="" aria-hidden="true">')
-    for f in d.figures:
-        x, y, w, h = f["bbox"]
-        cap = html.escape(f["caption"] or "figure")
-        out.append(f'<div class="dfig" style="left:{_pct(x)};top:{_pct(y)};width:{_pct(w)};height:{_pct(h)}" '
-                   f'title="{cap}"><span>{cap}</span></div>')
-    out += [_line_html(ln, ratio) for ln in d.lines]
-    out.append("</div>")
-    return "\n".join(out)
+def sheet(d: Digitized, figure_src=None) -> str:
+    """The page itself: running head, the body in its columns, the printed page number."""
+    head = f'<div class="drun">{html.escape(d.running_head)}</div>' if d.running_head else ""
+    foot = f'<div class="dfolio">{html.escape(str(d.page_label))}</div>' if d.page_label else ""
+    body = body_html(d.body, d.flags, figure_src) or '<p class="dempty">No text was read on this page.</p>'
+    return (f'<article class="dpage" lang="{html.escape(d.language, quote=True)}" data-page="{html.escape(d.page_id)}">'
+            f'{head}<div class="dbody">{body}</div>{foot}</article>')
+
+
+def fragment(d: Digitized, figure_src=None, reading_with: str | None = None) -> str:
+    """What the page view shows: the legend line and the page (the view brings the stylesheet)."""
+    return legend(d, reading_with) + "\n" + sheet(d, figure_src)
 
 
 def _asset(name: str) -> str:
     return (files("ocrmd.web") / "static" / name).read_text(encoding="utf-8")
 
 
+def embedded_figure(d: Digitized, max_side: int = 900):
+    """A figure source for a self-contained file: each crop as a JPEG data URI, no larger than it needs."""
+    def src(asset: str) -> str | None:
+        p = d.figures.get(asset)
+        if p is None:
+            return None
+        import cv2
+        img = cv2.imread(str(p))
+        if img is None:
+            return None
+        h, w = img.shape[:2]
+        if max(h, w) > max_side:
+            k = max_side / max(h, w)
+            img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        return f"data:image/jpeg;base64,{base64.b64encode(buf.tobytes()).decode()}" if ok else None
+    return src
+
+
 def standalone(pages: list[Digitized], title: str) -> str:
-    """A self-contained HTML file — stylesheet and fit script inlined, no request leaves it — with each
-    page in sequence under a small header: what a page opened on its own and the `html` export are."""
-    body = []
+    """A self-contained HTML file — stylesheet inlined, figures embedded, no request leaves it — with each
+    page in sequence under a small header: a page opened on its own, and the `html` export."""
+    out = []
     for d in pages:
-        head = (f'<h2 class="dhead">{html.escape(d.document)} · page {d.sequence:04d} '
-                f'<span class="dstatus">{html.escape(d.status)}</span></h2>')
-        body.append(f'<section class="dsheet" id="p{d.sequence:04d}">{head}{fragment(d)}</section>')
+        head = f'<h2 class="dhead">page {d.sequence:04d} <span class="dstatus">{html.escape(d.status)}</span></h2>'
+        out.append(f'<section class="dsheet" id="p{d.sequence:04d}">{head}{legend(d)}'
+                   f'{sheet(d, embedded_figure(d))}</section>')
     return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{html.escape(title)}</title><style>{_asset('digitized.css')}</style></head>"
-            f"<body class=\"dstandalone\"><h1>{html.escape(title)}</h1>\n" + "\n".join(body)
-            + f"\n<script>{_asset('digitized.js')}\nfitDigitized(document);</script></body></html>\n")
+            f"<body class=\"dstandalone\"><h1>{html.escape(title)}</h1>\n" + "\n".join(out) + "\n</body></html>\n")

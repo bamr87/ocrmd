@@ -137,8 +137,8 @@ features:
     link: "ocrmd/web/v1.py"
     docs: "docs/mobile.md"
   - id: OCRMD-015
-    title: "Digitized page: selectable text in the shape of the scan"
-    description: "A fifth page view beside flat, processed, bin and raw: the page's reconciled text drawn at the boxes it was photographed in, selectable, copyable and searchable, with OCR-only lines, model-only lines (estimated position) and open disagreements marked; scan-underneath toggle; a page no model has read offers to read it with the configured provider (local or hosted). Also a self-contained page per sheet and `ocrmd export --format html` for the whole document."
+    title: "Digitized page: the reading set cleanly as a page"
+    description: "A fifth page view beside flat, processed, bin and raw: the page's reconciled reading typeset as a clean page (headings, lists, tables, captions, running head and folio, real figures), selectable, copyable and searchable, open disagreements highlighted with both readings; a page no model has read offers to read it with the configured provider (local or hosted). Also a self-contained page per sheet and `ocrmd export --format html` for the whole document."
     implemented: true
     status: shipped
     prd: [FR1, FR4]

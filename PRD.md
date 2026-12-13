@@ -76,7 +76,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [OCRMD-011](features/features.yml) | Constitution missions | planned | [`docs/constitution.md`](docs/constitution.md) · [`PRD.md`](PRD.md) | MR1 |
 | [OCRMD-012](features/features.yml) | Phone app for iOS and Android | partial | [`mobile/`](mobile) · [`docs/mobile.md`](docs/mobile.md) | FR7 |
 | [OCRMD-013](features/features.yml) | Paired-device access and the /api/v1 contract | shipped | [`ocrmd/web/v1.py`](ocrmd/web/v1.py) · [`docs/mobile.md`](docs/mobile.md) | FR7, NFR4 |
-| [OCRMD-015](features/features.yml) | Digitized page: selectable text in the shape of the scan | shipped | [`ocrmd/digitize.py`](ocrmd/digitize.py) · [`docs/web-ui.md`](docs/web-ui.md) | FR1, FR4 |
+| [OCRMD-015](features/features.yml) | Digitized page: the reading set cleanly as a page | shipped | [`ocrmd/digitize.py`](ocrmd/digitize.py) · [`docs/web-ui.md`](docs/web-ui.md) | FR1, FR4 |
 | [OCRMD-014](features/features.yml) | Plugins: engines, providers and destinations from other packages | shipped | [`ocrmd/plugins.py`](ocrmd/plugins.py) · [`docs/plugins.md`](docs/plugins.md) | FR8 |
 
 **Requirement → feature trace**
