@@ -91,7 +91,7 @@ async function refreshTop() {
 }
 
 /* ---------- views ---------- */
-const exportLinks = (slug) => ["md", "txt", "json", "jsonl"].map((f) =>
+const exportLinks = (slug) => ["md", "txt", "json", "jsonl", "html"].map((f) =>
   `<a href="/api/documents/${encodeURIComponent(slug)}/export.${f}" download title="download the document as ${f}">${f}</a>`).join(" ");
 /* An FTS snippet marks the match as [word]; show it as a highlight. */
 const snippetHtml = (s) => esc(s).replace(/\[([^\]]+)\]/g, "<mark>$1</mark>");
@@ -475,13 +475,14 @@ async function deleteDocument(slug, pages) {
 }
 
 /* ---------- page ---------- */
-let pageTab = "edit", imgKind = "flat", imgZoom = 1, reviewMode = false;
+let pageTab = "edit", imgKind = "flat", imgZoom = 1, reviewMode = false, digUnder = false;
 let sel = null, selPage = null, readout = null;   // the dragged rectangle, whose page, and what it read
 async function pageView(slug, seq) {
   const [p] = await Promise.all([api(`/api/documents/${encodeURIComponent(slug)}/pages/${seq}`), sinksStatus()]);
   const fm = p.frontmatter || {}, v = fm.verification || {}, ctx = fm.context || {}, proc = fm.processing || {};
-  const kinds = Object.keys(p.images);
+  const kinds = Object.keys(p.images).concat(p.digitized ? ["digitized"] : []);
   if (!kinds.includes(imgKind)) imgKind = kinds[0];
+  const digitized = imgKind === "digitized";
   view.innerHTML = `
   <div class="row" style="margin-bottom:10px">
     <a href="#/doc/${esc(slug)}">${esc(slug)}</a> <span class="muted">/</span> <b>page ${String(seq).padStart(4, "0")}</b>
@@ -502,7 +503,10 @@ async function pageView(slug, seq) {
         ${kinds.map((k) => `<span class="chip ${k === imgKind ? "on" : ""}" onclick="setImg('${k}')" title="${IMG_HELP[k] || ""}">${k}</span>`).join("")}
         <span class="right"></span><button class="small" onclick="zoomImg(-0.25)">−</button><span class="mono" id="zoomlbl">${Math.round(imgZoom * 100)}%</span><button class="small" onclick="zoomImg(0.25)">+</button><button class="small" onclick="zoomImg(0)">fit</button>
       </div>
-      <div class="imgbox" id="imgbox"><div class="imgwrap" id="imgwrap" style="width:${imgZoom * 100}%"><img id="pimg" src="${p.images[imgKind] || ""}"><div class="selrect" id="selrect" hidden></div></div></div>
+      <div class="imgbox" id="imgbox">${digitized
+        ? `<div class="imgwrap dwrap" id="imgwrap" style="width:${imgZoom * 100}%"><div class="muted small">digitizing…</div></div>`
+        : `<div class="imgwrap" id="imgwrap" style="width:${imgZoom * 100}%"><img id="pimg" src="${p.images[imgKind] || ""}"><div class="selrect" id="selrect" hidden></div></div>`}</div>
+      ${digitized ? '<div id="digbar" class="row small" style="margin-top:6px"></div>' : ""}
       <div id="selbar" class="selbar small"></div>
       <div id="send-panel"></div>
       ${p.advice ? `<div class="warn small" style="margin-top:6px">${esc(p.advice)}</div>` : ""}
@@ -516,6 +520,7 @@ async function pageView(slug, seq) {
     </div>
   </div>`;
   attachSelect(slug, seq);
+  if (digitized) loadDigitized(slug, seq, p);
   renderSend(slug, seq, null, p.unresolved);
   const btn = $("#send-open");
   if (btn) btn.onclick = () => { sendOpen = !sendOpen; sendOut = null; renderSend(slug, seq, null, p.unresolved); };
@@ -706,7 +711,38 @@ const IMG_HELP = {
   processed: "the cropped, rotated page as the LLM sees it",
   bin: "adaptive threshold; what older OCR engines were given",
   raw: "the untouched camera frame",
+  digitized: "the page's text, selectable, laid out where it was printed — reconciled lines, OCR-only lines and what only the model read, open disagreements highlighted",
 };
+
+/* ---------- the digitized page (ocrmd/digitize.py) ---------- */
+/* The server renders the markup (one renderer for this view, a page opened on its own and the html
+   export); this fetches it, fits each line to its measured width, and offers the model for a page
+   that has none yet. */
+async function loadDigitized(slug, seq, p) {
+  const wrap = $("#imgwrap"); if (!wrap) return;
+  try {
+    const r = await fetch(`${p.digitized}?fragment=1${digUnder ? "&underlay=processed" : ""}`);
+    if (!r.ok) throw new Error(`digitized view: ${r.status} ${await r.text()}`);
+    wrap.innerHTML = await r.text();
+    fitDigitized(wrap);
+    if (document.fonts) document.fonts.ready.then(() => fitDigitized(wrap));
+    const ocrOnly = (wrap.querySelector(".dlegend") || {}).dataset?.reading === "ocr";
+    const bar = $("#digbar");
+    if (bar) {
+      bar.innerHTML = `<label title="lay the processed scan faintly under the text, to check one against the other"><input type="checkbox" id="digunder" ${digUnder ? "checked" : ""}> scan underneath</label>
+        <a href="${p.digitized}" target="_blank" rel="noopener" title="a self-contained page you can save, print or search">open on its own ↗</a>
+        ${ocrOnly ? '<button class="small primary" id="digread" title="run the configured model on this page: its reading is reconciled with local OCR like any other">Read this page with the model</button>' : ""}
+        <span class="right"></span><div id="digjob" style="flex-basis:100%"></div>`;
+      $("#digunder").onchange = (e) => { digUnder = e.target.checked; loadDigitized(slug, seq, p); };
+      if (ocrOnly) $("#digread").onclick = () => runJob("verify", slug, { pages: [seq] }, $("#digjob"));
+    }
+    wrap.onclick = (e) => {             // a highlighted disagreement leads to the choice in the edit tab
+      const m = e.target.closest && e.target.closest("mark.dflag");
+      const f = m && document.querySelector(`.flag[data-n="${m.dataset.n}"]`);
+      if (f) f.scrollIntoView({ block: "center", behavior: "smooth" });
+    };
+  } catch (e) { wrap.innerHTML = `<div class="err small">${esc(e.message)}</div>`; }
+}
 
 function pct(x) { return `${(x * 100).toFixed(1)}%`; }
 
@@ -724,6 +760,7 @@ function attachSelect(slug, seq) {
   if (selPage !== `${slug}/${seq}`) { sel = null; readout = null; selPage = `${slug}/${seq}`; }
   drawSel(); renderSelbar(slug, seq);
   if (imgKind === "raw") return;                 // the raw frame is not in page coordinates
+  if (imgKind === "digitized") return;           // text to select and copy, not a picture to box
   wrap.classList.add("selectable");
   let start = null;
   wrap.onpointerdown = (e) => {
@@ -753,7 +790,9 @@ function renderSelbar(slug, seq) {
   if (!sel) {
     bar.innerHTML = imgKind === "raw"
       ? '<span class="muted">Switch to the flat or processed view to select a region.</span>'
-      : '<span class="muted">Drag a box on the page to read that region on its own.</span>';
+      : imgKind === "digitized"
+        ? '<span class="muted">Select the text to copy it. Hover a line to see where its text came from; click a highlighted word to jump to that disagreement. Switch to flat or processed to box a region.</span>'
+        : '<span class="muted">Drag a box on the page to read that region on its own.</span>';
     return;
   }
   bar.innerHTML = `

@@ -10,6 +10,8 @@ them. One module per format, each exposing `export_document(s, st, slug, out)`:
     json    the whole document as one JSON object: metadata, every page's frontmatter, body, layout,
             and the rows every extraction pipeline produced (`jsondoc`)
     jsonl   one JSON object per page — the shape a search index, a RAG loader or an ETL tool wants
+    html    every page digitized (`ocrmd.digitize`): its text, selectable, laid out where it was
+            printed, open disagreements highlighted; one self-contained file that works offline
 
 `export_document` here is the one entry point; it records what was written in `doc_exports` so the
 inventory can say which shapes a document already exists in.
@@ -20,7 +22,7 @@ from pathlib import Path
 from ..config import Settings
 from ..store import Store
 
-FORMATS = ("md", "txt", "json", "jsonl")
+FORMATS = ("md", "txt", "json", "jsonl", "html")
 
 
 def default_path(s: Settings, slug: str, fmt: str) -> Path:
@@ -38,6 +40,8 @@ def export_document(s: Settings, st: Store, slug: str, fmt: str = "md", out: Pat
         from . import text as mod
     elif fmt == "json":
         from . import jsondoc as mod
+    elif fmt == "html":
+        from . import html as mod
     else:
         from . import jsonl as mod
     path = mod.export_document(s, st, slug, out)

@@ -147,6 +147,9 @@ class JobManager:
         s, st, o = self.s, self.st, job.options
         prov = self._provider(job)
         pages = st.pages(job.doc, "flagged" if o.get("flagged_only") else None)
+        if o.get("pages"):                         # these sequences only: the page view's "read this page"
+            want = {int(n) for n in o["pages"]}
+            pages = [p for p in pages if p["sequence"] in want]
         ocr_ver = pipeline.ocr_version(s)          # pages read by an older engine set are re-OCR'd (local, free)
         stale = lambda p: pipeline.ocr_stale(s, st, p, ocr_ver)
         if o.get("refresh"):

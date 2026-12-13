@@ -20,9 +20,9 @@ from pydantic import BaseModel
 from .. import __version__
 from ..config import Settings
 from ..store import Store
-from .. import edits, library as library_mod, pipeline, render, sinks as sinks_mod
+from .. import digitize as digitize_mod, edits, library as library_mod, pipeline, render, sinks as sinks_mod
 from ..export import FORMATS, export_document
-from ..session import ScanOptions, ScanSession, make_provider
+from ..session import ScanOptions, ScanSession, make_provider, provider_model
 from . import auth, v1, views
 from .. import devices as devices_mod
 from .health import cameras as list_cameras, doctor_report
@@ -450,6 +450,34 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
         except FileNotFoundError as e:
             raise HTTPException(404, str(e)) from e
 
+    # --- the digitized page: its text where it was printed ------------------------------------------
+    @app.get("/api/documents/{slug}/pages/{seq}/digitized")
+    def api_digitized(slug: str, seq: int):
+        """The page as drawn text (ocrmd/digitize.py), as data: every line's text, box, source and open flags."""
+        _slug(slug)
+        row = page_row(slug, seq)
+        try:
+            return digitize_mod.digitize(s, st, row).as_dict()
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.get("/api/documents/{slug}/pages/{seq}/digitized.html", response_class=HTMLResponse)
+    def api_digitized_html(slug: str, seq: int, fragment: bool = False, underlay: str = ""):
+        """The page as drawn text, selectable. `fragment=1` is the page view's markup (it brings the
+        stylesheet and the fit script); without it, a self-contained page to open, save or print.
+        `underlay=processed|flat` lays the scan faintly underneath, to check the text against it."""
+        _slug(slug)
+        row = page_row(slug, seq)
+        try:
+            d = digitize_mod.digitize(s, st, row)
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        if fragment:
+            under = f"/api/documents/{slug}/pages/{seq}/image/{underlay}" if underlay in ("processed", "flat") else None
+            asks = f"{s.provider}/{provider_model(s, s.provider, s.model)}"
+            return HTMLResponse(digitize_mod.fragment(d, under, reading_with=asks))
+        return HTMLResponse(digitize_mod.standalone([d], f"{slug} · page {seq:04d}"))
+
     @app.put("/api/documents/{slug}/pages/{seq}/layout")
     def api_layout_edit(slug: str, seq: int, lay: LayoutEdit):
         """A human's layout decisions — a figure box dragged, a role corrected, a caption typed. Every
@@ -511,7 +539,7 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
 
     @app.get("/api/documents/{slug}/export.{fmt}")
     def api_export(slug: str, fmt: str):
-        """The document in another shape (md | txt | jsonl; json is above), written under <root>/export/
+        """The document in another shape (md | txt | jsonl | html; json is above), written under <root>/export/
         and handed back as a download. Every shape keeps the page ids."""
         _slug(slug)
         if fmt not in FORMATS:
@@ -519,7 +547,8 @@ def create_app(s: Settings, access: str = "local") -> FastAPI:
         if slug not in st.documents():
             raise HTTPException(404, "no such document")
         path = export_document(s, st, slug, fmt)
-        media = {"md": "text/markdown", "txt": "text/plain", "jsonl": "application/x-ndjson", "json": "application/json"}[fmt]
+        media = {"md": "text/markdown", "txt": "text/plain", "jsonl": "application/x-ndjson", "json": "application/json",
+                 "html": "text/html"}[fmt]
         return FileResponse(path, media_type=media, filename=path.name)
 
     def _edited(slug: str, seq: int, write) -> dict:

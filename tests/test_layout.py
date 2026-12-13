@@ -160,3 +160,69 @@ def test_lines_flat_and_figures_setter_keep_the_facsimile_writer_working():
     lay.figures = [[0.1, 0.5, 0.3, 0.3]]
     assert len(lay.figures) == 1 and lay.figures[0].bbox == [0.1, 0.5, 0.3, 0.3]
     assert isinstance(np.median([b.order for b in lay.blocks]), float)
+
+
+# --- what the model read that no line carries (Layout.unplaced) --------------------------------------
+def _lines(*rows):
+    blocks = [OcrBlock(text=t, confidence=0.95, bbox=list(b)) for t, b in rows]
+    return OcrResult(text="\n".join(t for t, _ in rows), blocks=blocks, mean_confidence=0.95, engine="test")
+
+
+def test_a_line_only_the_model_read_is_kept_at_an_estimated_place():
+    """The focus bracket's recoveries are lines no engine produced: the page model keeps them, between
+    the lines they were read between, and leaves the measured lines exactly as they were."""
+    res = _lines(("the quick brown fox jumps", [0.1, 0.10, 0.6, 0.03]), ("over the lazy dog today", [0.1, 0.20, 0.6, 0.03]))
+    md = "the quick brown fox jumps\nwhile nobody was looking at all\nover the lazy dog today"
+    lay = layout.build(res, md, (1000, 1400))
+    assert [ln.text for ln in lay.lines] == ["the quick brown fox jumps", "over the lazy dog today"]
+    assert " ".join(u.text for u in lay.unplaced) == "while nobody was looking at all"
+    assert all(u.source == "model" and 0.10 < u.bbox[1] < 0.20 for u in lay.unplaced)
+    assert layout.Layout.model_validate_json(lay.model_dump_json()).unplaced == lay.unplaced
+
+
+def test_a_word_missing_from_the_end_of_a_line_sits_beside_it():
+    res = _lines(("the quick brown fox jumps", [0.1, 0.10, 0.6, 0.03]), ("over the lazy dog today", [0.1, 0.20, 0.6, 0.03]))
+    lay = layout.build(res, "the quick brown fox jumps high\nover the lazy dog today", (1000, 1400))
+    (u,) = lay.unplaced
+    assert u.text == "high" and u.bbox[1] == 0.10 and u.bbox[0] > 0.7          # same row, after the line
+
+
+def test_unrelated_readings_leave_nothing_over_and_an_unread_page_gets_one_column():
+    res = _lines(("the quick brown fox jumps", [0.1, 0.10, 0.6, 0.03]))
+    assert layout.build(res, "an entirely different page about tax law", (1000, 1400)).unplaced == []
+    empty = OcrResult(text="", blocks=[], mean_confidence=0.0, engine="test")
+    lay = layout.build(empty, "# Title\n\nsome text the model read", (1000, 1400))
+    assert [(u.text, u.heading) for u in lay.unplaced] == [("Title", 1), ("some text the model read", 0)]
+    assert lay.unplaced[0].bbox[1] < lay.unplaced[1].bbox[1]
+
+
+def test_a_one_word_line_the_model_read_the_same_is_reconciled_and_a_guess_is_not():
+    res = _lines(("CONTENTS", [0.4, 0.05, 0.2, 0.04]), ("the quick brown fox jumps", [0.1, 0.10, 0.6, 0.03]),
+                 ("378", [0.8, 0.15, 0.05, 0.03]), ("Anxeity", [0.1, 0.20, 0.2, 0.03]))
+    lay = layout.build(res, "# Contents\n\nthe quick brown fox jumps\n\n378\n\nAnxiety", (1000, 1400))
+    by = {ln.bbox[1]: ln for ln in lay.lines}
+    assert (by[0.05].text, by[0.05].source, by[0.05].heading) == ("Contents", "reconciled", 1)   # same word, model's casing
+    assert by[0.15].source == "reconciled"
+    assert (by[0.20].text, by[0.20].source) == ("Anxeity", "ocr")      # one differing word: not trusted alone
+
+
+def test_neighbouring_lines_of_a_skewed_page_are_not_mistaken_for_one_line_read_twice():
+    """Tall boxes on a curled page overlap their neighbours; only a second reading of the same row goes."""
+    a = layout.Line(text="the scores for LSAT exams cannot be tallied and made", bbox=[0.5, 0.20, 0.44, 0.06])
+    b = layout.Line(text="available to students sooner than three weeks after", bbox=[0.5, 0.23, 0.44, 0.06])
+    fill = layout.Line(text="cannot be talled and", bbox=[0.6, 0.205, 0.2, 0.05])     # a second engine's fragment of a
+    kept = layout.dedupe([a, b, fill])
+    assert [ln.text for ln in kept] == [a.text, b.text]
+
+
+def test_rows_only_the_model_read_are_stacked_not_drawn_on_top_of_each_other():
+    res = _lines(("score table", [0.1, 0.10, 0.3, 0.03]))
+    lay = layout.build(res, "score table\n\n- 151 50th percentile\n- 164 75th percentile\n\n178 99th percentile", (1000, 1400))
+    boxes = [u.bbox for u in lay.unplaced]
+    assert len(boxes) >= 2 and not any(layout._overlaps(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+
+def test_a_garbled_second_reading_of_the_same_row_is_still_one_line():
+    good = layout.Line(text="exams, the LSAT is a standardized test. This means", bbox=[0.3, 0.50, 0.6, 0.04])
+    garble = layout.Line(text="greerally adjented by a formula", bbox=[0.3, 0.502, 0.4, 0.038])
+    assert [ln.text for ln in layout.dedupe([good, garble])] == [good.text]

@@ -437,7 +437,7 @@ def search(query: str = typer.Argument(..., help="words to find; quote a phrase;
 
 @app.command()
 def export(doc: str | None = typer.Option(None, help="document slug; default every document"),
-           fmt: str = typer.Option("md", "--format", "-f", help="md | txt | json | jsonl"),
+           fmt: str = typer.Option("md", "--format", "-f", help=" | ".join(FORMATS) + " (html: every page digitized, text where it was printed)"),
            out: Path | None = typer.Option(None, help="write here instead of <root>/export/<slug>/<slug>.<fmt> (one document only)")):
     """Write a document in another shape: the built Markdown, plain text, one JSON object, or one JSON
     object per page. Every shape keeps the page ids, so a consumer can always come back to the photograph."""

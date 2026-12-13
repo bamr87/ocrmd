@@ -1,0 +1,41 @@
+/* The digitized page (ocrmd/digitize.py): text drawn where it was printed. Shared by the page view and
+   the standalone / exported HTML, which inlines this file. Positions are page fractions; type sizes are
+   container-width units, so the page scales as one piece when it is zoomed. */
+.dpage { position: relative; width: 100%; container-type: inline-size; overflow: hidden;
+  background: #fdfdfb; color: #141414; font-family: "Times New Roman", Times, Georgia, serif;
+  box-shadow: 0 0 0 1px #d9d6cf, 0 1px 6px rgba(0,0,0,.25); }
+.dpage .dunder { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .22;
+  pointer-events: none; user-select: none; }
+.dpage .dl { position: absolute; white-space: pre; overflow: visible; }
+.dpage .dl > span { display: inline-block; white-space: pre; transform-origin: 0 50%; }
+.dpage .dh { font-weight: 700; }
+.dpage .docr { color: #5d4b1c; text-decoration: underline dotted #b39b5c; }
+.dpage .dmodel { color: #1a56b8; outline: 1px dashed rgba(26,86,184,.45); outline-offset: 1px;
+  background: rgba(26,86,184,.05); }
+.dpage mark.dflag { background: #ffd54a; color: inherit; border-radius: 2px; }
+.dpage .dfig { position: absolute; display: flex; align-items: center; justify-content: center;
+  border: 1px dashed #b8b4aa; color: #8a867c; font: 11px system-ui, sans-serif; user-select: none;
+  background: repeating-linear-gradient(45deg, transparent 0 8px, rgba(0,0,0,.025) 8px 16px); }
+.dpage .dfig span { padding: 2px 6px; background: #fdfdfb; border-radius: 3px; max-width: 90%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlegend { font: 12px/1.7 system-ui, sans-serif; color: #8b8f98; margin: 0 0 6px; }
+.dlegend .mono { font-family: ui-monospace, Menlo, monospace; }
+.dlegend .key { display: inline-block; padding: 0 6px; border-radius: 3px; margin: 0 2px; color: #c9ccd3; }
+.dlegend .key.dmodel { color: #7fa8ee; outline: 1px dashed rgba(127,168,238,.6); }
+.dlegend .key.docr { text-decoration: underline dotted #b39b5c; }
+.dlegend .key.dflagkey { background: #ffd54a; color: #222; }
+.dlegend .docr-note { color: #e0b54a; }
+/* standalone file: a light page per sheet */
+.dstandalone { max-width: 920px; margin: 24px auto; padding: 0 16px; background: #eceae4;
+  font-family: system-ui, sans-serif; color: #222; }
+.dstandalone h1 { font-size: 18px; }
+.dstandalone .dsheet { margin: 0 0 36px; }
+.dstandalone .dhead { font-size: 13px; font-weight: 600; color: #444; margin: 0 0 4px; }
+.dstandalone .dstatus { font-weight: 400; color: #777; }
+.dstandalone .dlegend { color: #555; }
+.dstandalone .dlegend .key { color: #333; }
+.dstandalone .dlegend .key.dmodel { color: #1a56b8; outline-color: rgba(26,86,184,.45); }
+.dstandalone .dlegend .docr-note { color: #8a5a00; }
+@media print { .dstandalone { background: none; max-width: none; margin: 0; }
+  .dstandalone .dsheet { break-after: page; } .dlegend { display: none; }
+  .dpage { box-shadow: none; } .dpage .dmodel { outline: none; background: none; } }

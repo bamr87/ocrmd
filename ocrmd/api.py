@@ -298,7 +298,7 @@ class Library:
 
     # --- out -----------------------------------------------------------------------------------------
     def export(self, doc: str, fmt: str = "md", out: Path | str | None = None) -> Path:
-        """The document in one of `FORMATS` (md | txt | json | jsonl), written under `<root>/export/`
+        """The document in one of `FORMATS` (md | txt | json | jsonl | html), written under `<root>/export/`
         unless `out` says where."""
         return export_document(self.s, self.st, doc, fmt, Path(out) if out else None)
 

@@ -218,7 +218,7 @@ ocrmd export [OPTIONS]
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--doc` | text | — | document slug; default every document |
-| `--format`, `-f` | text | `md` | md \| txt \| json \| jsonl |
+| `--format`, `-f` | text | `md` | md \| txt \| json \| jsonl \| html (html: every page digitized, text where it was printed) |
 | `--out` | path | — | write here instead of &lt;root&gt;/export/&lt;slug&gt;/&lt;slug&gt;.&lt;fmt&gt; (one document only) |
 
 ## `index`

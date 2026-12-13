@@ -37,12 +37,21 @@ from .ocr import Block as OcrBlock, OcrResult
 
 log = logging.getLogger("ocrmd.layout")
 
-LAYOUT_VERSION = "layout@1"     # bump when the block parser, the join, or the figure detector changes
+LAYOUT_VERSION = "layout@2"     # bump when the block parser, the join, or the figure detector changes
+                                # (@2: the join also records what the Markdown says that no line carried)
 MIN_FIGURE = 0.010      # a leftover ink region smaller than this share of the page is noise, not a figure
 MAX_FIGURE = 0.35       # ...and one larger than this is not a figure either, it is text nobody read
 FIGURE_PAD = 0.004      # grown by this much of the page before it is cut out, so nothing is clipped
 TEXT_OVERLAP = 0.25     # a candidate sitting this much inside the text block is a gap between lines
 MIN_MATCH = 0.30        # below this the Markdown is not a reading of these lines at all
+LINE_PITCH = 1.35       # an estimated line sits this many line heights below the one before it
+SAME_LINE_TEXT = 75     # boxes that overlap are one line seen twice only if the texts agree this well
+                        # (rapidfuzz partial_ratio, 0-100). Boxes alone dropped 17 different lines from one
+                        # skewed camera page (line boxes 0.04-0.08 of the page tall, so neighbours overlap)
+SAME_ROW = 0.15         # ...unless their centres sit within this share of a line height: then it is one row
+                        # however differently the engines read it. Measured on the bundled captures: every
+                        # same-row pair (an engine's fragment, a garbled second reading) was at <= 0.11,
+                        # every pair of different lines at >= 0.18
 CAPTION_REACH = 3.0     # a caption within this many body-line heights of a figure belongs to it
 FULL_WIDTH = 0.60       # a line wider than this share of the page spans the columns
 GUTTER_MIN_SHARE = 0.30  # a column needs at least this share of the narrow lines on its side
@@ -58,7 +67,7 @@ class Line:
     text: str                       # the best available reading: reconciled where it could be matched
     bbox: list[float]               # x, y, w, h normalised to the crop
     confidence: float = 0.0
-    source: str = "ocr"             # ocr | reconciled
+    source: str = "ocr"             # ocr | reconciled | model (on no OCR line; the box is estimated)
     heading: int = 0                # 1-6 when the Markdown says this line is a heading
 
     @property
@@ -97,6 +106,11 @@ class Layout(BaseModel):
     columns: int = 1
     version: str = LAYOUT_VERSION
     blocks: list[Block] = Field(default_factory=list)
+    # What the reconciled Markdown says that no OCR line was matched to: usually a line the engines never
+    # produced and the model read (the focus bracket's recoveries are exactly these). Kept out of
+    # `blocks` because the box is estimated, not measured — the facsimile and the exporters draw only
+    # what was measured; the digitized view (ocrmd/digitize.py) shows these too, marked as estimated.
+    unplaced: list[Line] = Field(default_factory=list)
 
     def __init__(self, **data):
         # `Layout(width=…, height=…, lines=[…], figures=[…])` is the shape the facsimile writer and its
@@ -294,12 +308,15 @@ def build(res: OcrResult, markdown: str, size: tuple[int, int], page_id: str = "
         else:
             log.debug("markdown and OCR share too little (%.2f) to place lines; keeping OCR text", sm.ratio())
     placed: list[tuple[Line, int | None]] = []       # (line, md block index or None)
+    spans: list[tuple[int, int, Line]] = []         # the md words each line was matched to
     i = 0
     for blk in ocr_lines:
         n = len(blk.text.split())
         idx = [mapping[i + k] for k in range(n) if i + k in mapping]
         text, source, heading, owner = blk.text, "ocr", 0, None
-        if len(idx) >= max(2, n // 2):            # enough of the line was placed to trust the span
+        # Enough of the line was placed to trust the span — or the line is one word the model read the
+        # same (a contents entry, a page number, a heading): two placed words can never come from one.
+        if len(idx) >= max(2, n // 2) or (n == 1 and len(idx) == 1 and a[i] == b_[idx[0]]):
             lo, hi = min(idx), max(idx) + 1
             text = " ".join(rw for _, rw, _ in md_words[lo:hi])
             owners = [bi for _, _, bi in md_words[lo:hi]]
@@ -308,12 +325,101 @@ def build(res: OcrResult, markdown: str, size: tuple[int, int], page_id: str = "
             source = "reconciled"
         placed.append((Line(text=text, bbox=list(blk.bbox), confidence=blk.confidence, source=source,
                             heading=heading), owner))
+        if idx:     # the line claims the model's words it matched, even where it keeps its own reading
+            spans.append((min(idx), max(idx) + 1, placed[-1][0]))
         i += n
+    if mapping or not ocr_lines:                  # unrelated readings place nothing, so leave nothing over
+        lay.unplaced = unplaced(md_words, md, spans)
     placed = _dedupe_placed(placed)
     lay.columns = detect_columns([ln for ln, _ in placed])
     lay.blocks = group(placed, md, lay.columns)
     order(lay.blocks, lay.columns)
     return lay
+
+
+def unplaced(md_words: list[tuple[str, str, int]], md: list[MdBlock], spans: list[tuple[int, int, Line]]) -> list[Line]:
+    """The Markdown's words that no reconciled line carries, as lines at an estimated place.
+
+    Each run of uncovered words (split where the Markdown block changes) goes where it falls in the
+    reading: just after the line whose words end where the run begins — on the same row when it fits
+    beside it, otherwise wrapped below it at that line's width — or just above the line that comes
+    next when nothing precedes it. A page OCR read nothing of gets the model's text in one column
+    down the page. Words that are only punctuation are dropped: they are a stray mark, not a line.
+    """
+    n = len(md_words)
+    if not n:
+        return []
+    covered = bytearray(n)
+    for lo, hi, _ in spans:
+        covered[lo:hi] = b"\x01" * (hi - lo)
+    ends = {hi: ln for _, hi, ln in spans}
+    starts = {lo: ln for lo, _, ln in spans}
+    heights = sorted(ln.bbox[3] for _, _, ln in spans)
+    body_h = heights[len(heights) // 2] if heights else 0.022
+    out: list[Line] = []
+    flow_y = 0.06                                   # the next free row when nothing was measured at all
+    i = 0
+    while i < n:
+        if covered[i]:
+            i += 1; continue
+        j = i
+        while j < n and not covered[j] and md_words[j][2] == md_words[i][2]:
+            j += 1
+        words = [rw for _, rw, _ in md_words[i:j]]
+        block = md[md_words[i][2]]
+        level = block.level if block.role == "heading" else 0
+        if any(_norm(w) for w in words):
+            prev = ends.get(i) or next((ln for lo, hi, ln in sorted(spans, key=lambda s: -s[1]) if hi <= i), None)
+            nxt = starts.get(j) or next((ln for lo, hi, ln in sorted(spans, key=lambda s: s[0]) if lo >= j), None)
+            for text, bbox in _estimate(words, prev, nxt, body_h, flow_y):
+                # several runs can follow one measured line (the rows of a table OCR never read):
+                # stack each below the estimated lines already there rather than on top of them
+                while any(_overlaps(bbox, u.bbox) for u in out) and bbox[1] < 0.99:
+                    bbox = [bbox[0], bbox[1] + bbox[3] * LINE_PITCH, bbox[2], bbox[3]]
+                out.append(Line(text=text, bbox=bbox, confidence=0.0, source="model", heading=level))
+                flow_y = max(flow_y, bbox[1] + bbox[3] * LINE_PITCH)
+        i = j
+    return out
+
+
+def _overlaps(a: list[float], b: list[float]) -> bool:
+    v = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    h = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    return v > 0.5 * min(a[3], b[3]) and h > 0
+
+
+def _estimate(words: list[str], prev: Line | None, nxt: Line | None, body_h: float,
+              flow_y: float) -> list[tuple[str, list[float]]]:
+    """Boxes for `words`: beside or below `prev`, above `nxt`, or in a plain column from `flow_y` down."""
+    anchor = prev or nxt
+    if anchor is None:
+        x, w, h = 0.08, 0.84, body_h
+    else:
+        x, w, h = anchor.bbox[0], max(anchor.bbox[2], 0.05), max(anchor.bbox[3], 0.005)
+    char_w = (w / max(1, len(anchor.text))) if anchor is not None and anchor.text else w / 80
+    text = " ".join(words)
+    if prev is not None:
+        room = 0.98 - (prev.bbox[0] + prev.bbox[2])
+        if len(text) * char_w + char_w <= room:     # it fits on the row it ends: the line's own last words
+            left = prev.bbox[0] + prev.bbox[2] + char_w
+            return [(text, [left, prev.bbox[1], len(text) * char_w, prev.bbox[3]])]
+    per_line = max(8, int(w / char_w)) if char_w > 0 else 80
+    rows, cur = [], ""
+    for word in words:
+        if cur and len(cur) + 1 + len(word) > per_line:
+            rows.append(cur); cur = word
+        else:
+            cur = f"{cur} {word}" if cur else word
+    if cur:
+        rows.append(cur)
+    pitch = h * LINE_PITCH
+    if prev is not None:
+        y0 = prev.bbox[1] + pitch
+    elif nxt is not None:
+        y0 = max(0.0, nxt.bbox[1] - pitch * len(rows))
+    else:
+        y0 = flow_y
+    return [(r, [x, min(0.99, y0 + k * pitch), min(w, max(len(r) * char_w, 0.02)), h]) for k, r in enumerate(rows)]
 
 
 def _dedupe_placed(placed: list[tuple[Line, int | None]]) -> list[tuple[Line, int | None]]:
@@ -328,15 +434,25 @@ def dedupe(lines: list[Line]) -> list[Line]:
     The cross-engine merge fills in lines one engine missed, and two engines box the same row of text
     slightly differently, so a page can carry two entries for one line. On a reflowed document that is
     invisible; on a facsimile they are drawn on top of each other. The longer reading wins, because a
-    fill is usually the shorter fragment.
+    fill is usually the shorter fragment. The texts have to agree as well as the boxes: two engines
+    reading one row say much the same thing, while two neighbouring rows of a skewed or curled page
+    overlap in their boxes and say different things (`SAME_LINE_TEXT`) — except that two boxes centred
+    on the same row are one line whatever the texts say (`SAME_ROW`): a garbled second reading does not
+    resemble the right one.
     """
+    from rapidfuzz import fuzz
+    norm = lambda x: " ".join(w for w in (_norm(v) for v in x.text.split()) if w)
     out: list[Line] = []
     for ln in sorted(lines, key=lambda x: (round(x.bbox[1], 3), x.bbox[0])):
         hit = None
         for kept in out:
             v = min(kept.bbox[1] + kept.bbox[3], ln.bbox[1] + ln.bbox[3]) - max(kept.bbox[1], ln.bbox[1])
             hx = min(kept.bbox[0] + kept.bbox[2], ln.bbox[0] + ln.bbox[2]) - max(kept.bbox[0], ln.bbox[0])
-            if v > 0.5 * min(kept.bbox[3], ln.bbox[3]) and hx > 0.5 * min(kept.bbox[2], ln.bbox[2]):
+            low = min(kept.bbox[3], ln.bbox[3])
+            centres = abs(kept.bbox[1] + kept.bbox[3] / 2 - ln.bbox[1] - ln.bbox[3] / 2)
+            if hx > 0.5 * min(kept.bbox[2], ln.bbox[2]) and (
+                    centres < SAME_ROW * low
+                    or (v > 0.5 * low and fuzz.partial_ratio(norm(kept), norm(ln)) >= SAME_LINE_TEXT)):
                 hit = kept
                 break
         if hit is None:
