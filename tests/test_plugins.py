@@ -98,8 +98,10 @@ def test_every_entry_point_is_reported_and_an_unusable_one_says_why(installed):
     assert "built-in" in eng["apple_vision"]["error"] and "built-in" in prov["anthropic"]["error"]
     assert "unavailable" in eng["gone"]["error"]
     assert prov["echo"]["ok"] and not prov["broken"]["ok"]
-    # names from metadata alone, nothing imported: a broken one is listed, and fails only when a setting names it
-    assert ocr.plugin_engines() == ["broken", "echo", "gone", "misnamed"]
+    # names from metadata alone, nothing imported: a broken one is listed, and fails only when a setting names it.
+    # A subset, not equality: the machine running this may have real plugins installed too.
+    names = ocr.plugin_engines()
+    assert {"broken", "echo", "gone", "misnamed"} <= set(names) and "apple_vision" not in names
 
 
 def test_installing_an_engine_changes_nothing_until_a_setting_names_it(installed, root):
