@@ -908,6 +908,9 @@ async function settingsView(slug) {
         ${doctor.local ? `<dt>local</dt><dd>${doctor.local.reachable
           ? `<span class="${doctor.local.has_model || !doctor.local.models.length ? "ok" : "warn"}">${esc(doctor.local.url)} answers${doctor.local.models.length && !doctor.local.has_model ? ` but does not list ${esc(doctor.local.model)}` : ""}</span> · page images go to ${esc(doctor.local.host)}`
           : `<span class="warn">nothing answers at ${esc(doctor.local.url)}</span>`}</dd>` : ""}
+        <dt>plugins</dt><dd>${Object.entries(doctor.plugins || {}).map(([g, ps]) => `${ps.filter((p) => p.ok).length} ${esc(g.split(".")[1])}`).join(", ")}${(() => {
+          const broken = Object.values(doctor.plugins || {}).flat().filter((p) => !p.ok);
+          return broken.length ? ` <span class="warn">${broken.map((p) => `${esc(p.name)}: ${esc(p.error)}`).join("; ")}</span>` : ""; })()}</dd>
         <dt>dictionary</dt><dd>${doctor.dictionary ? "present" : '<span class="warn">/usr/share/dict/words missing</span>'}</dd>
         <dt>camera access</dt><dd>${doctor.camera_authorized === false ? '<span class="err">NOT authorized — System Settings › Privacy & Security › Camera</span>' : "ok"}</dd>
         <dt>database</dt><dd><span class="mono">${esc(doctor.db_path)}</span> ${doctor.db_integrity === "ok" ? '<span class="ok">ok</span>' : `<span class="err">${esc(doctor.db_integrity)}</span>`}</dd>

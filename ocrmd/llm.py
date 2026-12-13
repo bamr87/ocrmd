@@ -786,7 +786,10 @@ def get_provider(name: str, model: str, timeout: float = 180.0, max_retries: int
     if name == "local":
         return LocalProvider(model, timeout=timeout, max_retries=max_retries, effort=effort,
                              **({"base_url": base_url} if base_url else {}))
-    raise ValueError(f"unknown provider {name!r} (choose from {', '.join(PROVIDERS)})")
+    from . import plugins
+    if name in (extra := plugins.names("ocrmd.providers")):
+        return plugins.make("ocrmd.providers", name, model, timeout=timeout, max_retries=max_retries, effort=effort)
+    raise ValueError(f"unknown provider {name!r} (choose from {', '.join(PROVIDERS + tuple(extra))})")
 
 
 def credentials_available(name: str) -> bool:
@@ -799,4 +802,12 @@ def credentials_available(name: str) -> bool:
         return prof.exists() and any(prof.iterdir())
     if name == "local":
         return True             # a server of your own needs no key; whether it answers is `probe_local`'s question
-    return bool(os.environ.get("XAI_API_KEY"))
+    if name == "xai":
+        return bool(os.environ.get("XAI_API_KEY"))
+    from . import plugins
+    try:
+        check = getattr(plugins.factory("ocrmd.providers", name), "credentials_available", None)
+        return bool(check()) if callable(check) else True
+    except Exception as e:          # a provider plugin that cannot load has no usable credentials either
+        log.warning("provider %s: %s", name, e)
+        return False

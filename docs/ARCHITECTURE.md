@@ -89,6 +89,8 @@ ocrmd/
   web/views.py    what a client is shown of a document or a page, shared by `/api` and `/api/v1`
   web/jobs.py     background job manager (verify, build, reprocess, ingest) with per-job logs and results
   web/health.py   doctor report as data (shared by `ocrmd doctor` and the UI)
+  plugins.py      entry-point plugins: ocrmd.engines, ocrmd.providers, ocrmd.sinks — discovery, contract
+                  checks, the report `ocrmd plugins` prints (ADR 0003, docs/plugins.md)
   web/static/     the frontend: index.html, app.js (hash-routed SPA, no dependencies), app.css
 tests/            pytest suite (synthetic pages, fake provider, temporary roots, FastAPI TestClient)
 mobile/           the phone app: Expo (React Native, TypeScript); a client of `/api/v1` (§13b)
@@ -282,6 +284,8 @@ class OcrResult(BaseModel):
 | `tesseract` | binary via pytesseract, `--psm 3` on the flattened crop | 0.39 | 1.2 | last resort |
 | Apple Live Text (not shipped) | `VKCImageAnalyzer` through `ocrmac` | 0.72 | 0.56 | slower to call, no confidences, no better |
 
+Another package can add an engine through the `ocrmd.engines` entry point ([plugins](plugins.md), [ADR 0003](adr/0003-plugin-entry-points.md)). Such an engine never joins the automatic set; it runs only when `ocr_engines` names it, because the engine set is part of the OCR stage version and a package install must not make every page stale. `ocr-bench --compare` measures plugin engines alongside the built-ins.
+
 F1 is bag-of-words against the LLM transcription of each page (`bench.py`), on 35 legible webcam pages of a textbook (20 of them under 600 px wide, where every engine drops to ≈0.5 — resolution, not recognition, is the ceiling there). Preparation variants measured for Vision: Lanczos = cubic, upscaling to 2000 px −0.1, unsharp mask −0.2, background flattening −2.7, CLAHE −3.4, language correction off −6.2. None is applied except the upscaling. RapidOCR's larger PP-OCRv5 "server" models measured 0.25 at 13 s/page on these crops, so the default mobile models stay. `ocrmd ocr-bench` reruns this table.
 
 ### Cross-engine merge (`ocr.merge`)
@@ -373,6 +377,8 @@ In both cases the page file is (re)written OCR-only so the document never has a 
 
 - **xAI** (`XAIProvider`) needs `XAI_API_KEY`. It is implemented against the documented request shape and unit-tested for that shape, but not exercised against the live API here.
 - **`local`** (`LocalProvider`, PRD FR4) is a vision model on a server the operator runs: Ollama, LM Studio, llama.cpp's server or vLLM, at `local_url`, asking `local_model`. No key is needed; `LOCAL_LLM_API_KEY` is sent when it is set. Small models and grammar-constrained decoders vary, so four things differ from a hosted API. The schema goes out with `$ref` inlined (`inline_refs`), because grammar compilers follow references unevenly. `kind` becomes an enum, and the side fields are capped (`bounded_schema`, `LOCAL_BOUNDS`). The temperature is 0. An answer in a code fence or after a `<think>` block is unwrapped. The caps were measured: with the plain schema, `qwen3-vl:8b` (Ollama 0.40) transcribed the page and then ran on in `notes` until its 8 k context was full, at every temperature tried (5.5-6.3 k tokens, 67-83 s, no closing brace). With the caps the same capture answered in 218 tokens and 2.9 s. `markdown` is never capped: a cap would cut a long page silently, while a runaway there is caught as a truncated answer and the page stays OCR-only. `session.make_provider` probes the server once (`probe_local`, `GET /models`). Nothing answering means OCR-only from the start, not ~14 s of retries per page before the scan degrades. A model the server does not list is a warning, because llama.cpp ignores the name and LM Studio spells it its own way. `ocrmd doctor` reports the probe and names the host page images go to; a loopback URL can be a tunnel, so it does not claim "this machine".
+
+A provider from another package (`ocrmd.providers` entry point) is constructed as `factory(model, timeout=, max_retries=, effort=)` and keeps the same contract: `transcribe` returns an `LLMResult` and raises the two error families. A provider that fails to import, or takes a built-in's name, is reported and the run goes OCR-only with the reason; see [plugins](plugins.md).
 
 `session.provider_model` picks the model. `--model` defaults to the Anthropic one, so another provider left on that default asks its own setting (`xai_model`, `local_model`).
 

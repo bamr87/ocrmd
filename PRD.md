@@ -54,6 +54,7 @@ Feature [OCRMD-011](features/features.yml) traces to requirement MR1.
 - Exports: md, txt, json, jsonl; local web UI
 - Phone app (iOS, Android): capture into an offline queue and review, against the operator's own server (`serve --lan`, `pair`, `devices`, `/api/v1`)
 - Structured-data ETL pipelines and destinations
+- Plugins: OCR engines, vision-model providers and destinations from other packages, through entry points (`ocrmd plugins`)
 
 ## Feature catalog
 
@@ -75,6 +76,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [OCRMD-011](features/features.yml) | Constitution missions | planned | [`docs/constitution.md`](docs/constitution.md) · [`PRD.md`](PRD.md) | MR1 |
 | [OCRMD-012](features/features.yml) | Phone app for iOS and Android | partial | [`mobile/`](mobile) · [`docs/mobile.md`](docs/mobile.md) | FR7 |
 | [OCRMD-013](features/features.yml) | Paired-device access and the /api/v1 contract | shipped | [`ocrmd/web/v1.py`](ocrmd/web/v1.py) · [`docs/mobile.md`](docs/mobile.md) | FR7, NFR4 |
+| [OCRMD-014](features/features.yml) | Plugins: engines, providers and destinations from other packages | shipped | [`ocrmd/plugins.py`](ocrmd/plugins.py) · [`docs/plugins.md`](docs/plugins.md) | FR8 |
 
 **Requirement → feature trace**
 
@@ -92,6 +94,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | MR1 | OCRMD-011 |
 | FR7 | OCRMD-012, OCRMD-013 |
 | NFR4 | OCRMD-013 |
+| FR8 | OCRMD-014 |
 <!-- features:end -->
 
 ## 5. Requirements
@@ -113,6 +116,10 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 - FR4: An optional on-machine vision-language model can be the second reading, so page images need not leave the machine; the default remains Claude, and disagreements stay visible in the Markdown (OCRMD-008)
 - FR5: Born-digital PDFs can take a structure-aware path (layout, tables, reading order via Docling or Marker) that is still reconciled against the PDF text layer, the local engines and the vision pass (OCRMD-009)
 - FR6: Ruled tables on camera scans are reconstructed as tables, not flattened prose, before reconcile (OCRMD-010)
+
+**Functional (extension — ADR 0003, at the maintainer's request to grow ocrmd into a framework and platform)**
+
+- FR8: Another installed Python package can add a local OCR engine, a vision-model provider or a destination through entry points (`ocrmd.engines`, `ocrmd.providers`, `ocrmd.sinks`) without changing ocrmd. A plugin is used only when a setting names it, cannot take a built-in's name, and is reported with the reason when it cannot be used (`ocrmd plugins`); its readings are reconciled like the built-ins' (OCRMD-014)
 
 **Functional and non-functional (phone app — ADR 0002)**
 

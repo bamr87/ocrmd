@@ -51,6 +51,7 @@ Capture ──▶ Admit? ──▶ Preprocess ──▶ Local OCR ──▶ LLM 
 - **Capture:** `capture.py`, `focus.py`, `scene.py`, `legibility.py`, `occlusion.py` (a reference paper-mask tracker, *not* skin detection), `camctl.py` (AVFoundation control plus the OpenCV↔AVFoundation camera-index map — they number cameras differently, and OpenCV reports `-1` for every property on macOS).
 - **Stages:** `preprocess.py` (incl. `legible()`, the derived flat rendering), `ocr.py`, `multifocus.py`, `llm.py`, `reconcile.py`, `review.py`, `render.py`; a person's writes in `edits.py`; state in `store.py`, settings in `config.py`.
 - **After the scan:** `library.py`, `export/`, `etl.py`, `sinks.py`, `api.py`, `reconstruct.py` / `annotate.py`, `bench.py`.
+- **Extension:** `plugins.py`, the `ocrmd.engines` / `ocrmd.providers` / `ocrmd.sinks` entry points ([ADR 0003](docs/adr/0003-plugin-entry-points.md), [docs/plugins.md](docs/plugins.md)). Plugins are opt-in (used only when a setting names them), built-in names cannot be taken, and a broken one is reported rather than raised. Keep those three rules on any new extension point.
 - **Outside the package:** `mobile/` (the Expo app; `src/api/schema.d.ts` is generated), `tests/`, `docs/` (guides, generated `reference/` incl. `openapi-v1.json`, `adr/`), `tools/`, `examples/`, `features/` + `verify/` (fleet verify kit), `.claude/` (skills, verifier agent).
 
 ## Conventions

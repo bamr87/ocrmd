@@ -40,6 +40,7 @@ Given before the command: `ocrmd --debug verify`.
 | [`pair`](#pair) | Pair the phone app: print a one-time code, and a QR code carrying it, valid for 10 minutes. |
 | [`devices`](#devices) | List the devices paired with this ocrmd (the phone app), or revoke one. |
 | [`ocr-bench`](#ocr-bench) | Score local OCR against the LLM transcriptions in the store (bag-of-words F1 per page). |
+| [`plugins`](#plugins) | List what other installed packages add: OCR engines, vision-model providers, destinations. |
 | [`doctor`](#doctor) | Show engines, cameras, credentials, configuration, orientation, database health and spend. |
 
 ## `scan`
@@ -438,9 +439,23 @@ ocrmd ocr-bench [OPTIONS]
 | --- | --- | --- | --- |
 | `--doc` | text | — | — |
 | `--engines`, `-e` | text | — | engine set to measure, e.g. apple_vision or apple_vision+rapidocr (default: configured) |
-| `--compare` | flag | off | measure every installed engine alone and every pair |
+| `--compare` | flag | off | measure every installed engine (plugins included) alone and every pair |
 | `--limit` | integer | — | only the first N reference pages |
 | `--verbose`, `-v` | flag | off | one line per page |
+
+## `plugins`
+
+List what other installed packages add: OCR engines, vision-model providers, destinations.
+
+Every entry point is imported and checked against its group's contract, and one that cannot be used says why. A plugin is opt-in: an engine runs only when `ocr_engines` names it, a provider only when it is the `provider`. Writing one: docs/plugins.md.
+
+```text
+ocrmd plugins [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--json` | flag | off | the report as JSON |
 
 ## `doctor`
 

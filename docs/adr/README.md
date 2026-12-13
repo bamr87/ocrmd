@@ -18,3 +18,4 @@ This directory records decisions for ocrmd that are hard to reverse: the stack, 
 | --- | --- | --- |
 | 0001 | [Record architecture decisions](0001-record-architecture-decisions.md) | accepted |
 | 0002 | [The phone app is a paired client of the operator's own ocrmd](0002-phone-app-as-a-paired-client.md) | proposed |
+| 0003 | [Engines and vision providers are pluggable through entry points](0003-plugin-entry-points.md) | proposed |

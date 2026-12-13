@@ -32,6 +32,7 @@ Built and tuned on a fixed camera over a textbook. Page images are sent to the p
 - Structured-data extraction (`ocrmd etl`) and hand-off to configured destinations (`ocrmd send`)
 - Rebuilds pages from their Markdown and scores them against the photograph (`ocrmd reconstruct`); folds pen and highlighter marks back into the Markdown (`ocrmd annotate`)
 - Works offline: without credentials it runs OCR-only, and `ocrmd verify` fills in the model pass later
+- Pluggable: another package adds an OCR engine, a vision-model provider or a destination through entry points (`ocrmd plugins`, [docs/plugins.md](docs/plugins.md)); a plugin is used only when a setting names it
 
 ## Quick start
 
@@ -102,6 +103,7 @@ Every setting has a default, can be set in `ocrmd.toml` (project root) or `~/.co
 - [Output](docs/output.md) — the files on disk, each page's verification status, and which edits survive a re-run.
 - [Inventory, search, exports and extraction](docs/corpus.md) — `library`, `search`, `export` and `etl`.
 - [Destinations and the library API](docs/integrations.md) — the sink contract and `ocrmd.api.Library`.
+- [Plugins](docs/plugins.md) — adding an OCR engine, a vision-model provider or a destination from another package.
 - [Rebuilding and annotating pages](docs/round-trip.md) — `reconstruct` and `annotate`.
 - [Operations](docs/operations.md) — degraded mode, costs, health, upgrades, logs, debugging in VS Code.
 - [Architecture](docs/ARCHITECTURE.md) — the design and the measurement behind each default.
