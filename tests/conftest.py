@@ -1,6 +1,9 @@
 """Shared fixtures: synthetic pages, a temporary ocrmd root, and a fake LLM provider."""
 from __future__ import annotations
+import hashlib
+import os
 import sys
+import threading
 from pathlib import Path
 
 import cv2
@@ -9,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ocrmd.config import load_settings          # noqa: E402
+from ocrmd import ocr as ocr_mod                 # noqa: E402
 from ocrmd.ocr import available_engines          # noqa: E402
 from ocrmd.llm import LLMResult, PageContext, Transcription  # noqa: E402
 from ocrmd.store import Store                  # noqa: E402
@@ -117,3 +121,73 @@ def root(tmp_path: Path):
 @pytest.fixture
 def store(root):
     return Store(root.db_path)
+
+
+class OcrMemo:
+    """Session-wide memo of OCR engine results, keyed by the engine, its settings and the exact image.
+
+    The suite reads the same synthetic pages many times (one profile: 83 model calls on 40 distinct
+    images, ~107s of a ~260s Linux run). An engine's `lines()` is a pure function of its settings and
+    the pixels, so a repeat is served from here. It is transparent: every hit returns fresh deep copies,
+    so a test that mutates its `Block`s cannot change what another test reads, and an exception is never
+    cached. It wraps each concrete engine's `lines()`, underneath every caller, so pipeline-level code
+    still sees one `lines()` call per read. `OCRMD_TEST_OCR_MEMO=0` turns it off (to time or debug the
+    engines themselves)."""
+
+    def __init__(self):
+        self.calls = 0          # real engine calls (misses)
+        self.hits = 0
+        self._results: dict[tuple, list] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def key(engine, bgr: np.ndarray) -> tuple:
+        arr = np.ascontiguousarray(bgr)
+        digest = hashlib.sha256(arr.tobytes()).hexdigest()
+        settings = tuple(sorted((k, repr(v)) for k, v in vars(engine).items()))
+        return (type(engine).__qualname__, settings, arr.shape, arr.dtype.str, digest)
+
+    def wrap(self, fn):
+        memo = self
+
+        def lines(engine, bgr):
+            k = memo.key(engine, bgr)
+            with memo._lock:
+                cached = memo._results.get(k)
+                if cached is not None:
+                    memo.hits += 1
+                    return [b.model_copy(deep=True) for b in cached]
+            out = fn(engine, bgr)
+            with memo._lock:
+                memo.calls += 1
+                memo._results[k] = [b.model_copy(deep=True) for b in out]
+            return out
+
+        lines.__wrapped__ = fn
+        return lines
+
+
+OCR_MEMO = OcrMemo()
+_MEMO_ENGINES = (ocr_mod.AppleVision, ocr_mod.RapidOcr, ocr_mod.Tesseract)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _ocr_memo():
+    if os.environ.get("OCRMD_TEST_OCR_MEMO", "1") == "0":
+        yield None
+        return
+    originals = {cls: cls.__dict__["lines"] for cls in _MEMO_ENGINES}
+    for cls, fn in originals.items():
+        cls.lines = OCR_MEMO.wrap(fn)
+    try:
+        yield OCR_MEMO
+    finally:
+        for cls, fn in originals.items():
+            cls.lines = fn
+
+
+def pytest_terminal_summary(terminalreporter):
+    if OCR_MEMO.calls or OCR_MEMO.hits:
+        terminalreporter.write_line(
+            f"ocr memo: {OCR_MEMO.calls} engine calls on {len(OCR_MEMO._results)} distinct images, "
+            f"{OCR_MEMO.hits} repeats served from the memo")

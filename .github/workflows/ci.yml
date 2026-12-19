@@ -44,7 +44,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core libgl1
       - run: python -m pip install -e '.[dev,rapidocr]'
-      - run: pytest -q
+      - run: pytest -q --durations=15
 
   mobile:
     # The phone app (mobile/): its API types regenerated from docs/reference/openapi-v1.json must match the
@@ -67,10 +67,12 @@ jobs:
     # main pushes + manual runs only (bamr87/bamr87#268).
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
+    # A hung OCR call would otherwise hold a 10x-billed macOS runner for the 6-hour default.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: python -m pip install -e '.[dev,rapidocr]'
       - run: ruff check ocrmd tests
-      - run: pytest -q
+      - run: pytest -q --durations=15

@@ -112,7 +112,7 @@ Every setting has a default, can be set in `ocrmd.toml` (project root) or `~/.co
 | --- | --- |
 | `ocrmd/` | The package (flat, no sub-packages): CLI, pipeline stages, capture, OCR engines, LLM providers, store, exports, sinks, and `web/` (FastAPI + a dependency-free SPA) |
 | `mobile/` | The phone app for iOS and Android: Expo (React Native, TypeScript), a client of the server's `/api/v1` |
-| `tests/` | pytest suite: synthetic PIL-rendered pages, a fake provider, a temporary root per test |
+| `tests/` | pytest suite: synthetic PIL-rendered pages, a fake provider, a temporary root per test, a session-wide OCR result memo (`conftest.py`) |
 | `docs/` | Guides, [architecture](docs/ARCHITECTURE.md), generated `reference/`, and [ADRs](docs/adr/README.md) |
 | `tools/` | `gen_reference.py` (writes `docs/reference/`) and `docs_index.py` (writes the docs index) |
 | `examples/` | A sample ETL pipeline and captures |
