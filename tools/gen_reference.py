@@ -7,7 +7,9 @@ UPS-DOC-05): the CLI reference from the typer app's own click objects (ocrmd/cli
 from the `Settings` model (ocrmd/config.py) — its fields, types and defaults — plus the comments written
 beside each field, which is where this repo keeps the measurement behind a default. The phone app's contract,
 `/api/v1`, is written both as the OpenAPI document the app's TypeScript types are generated from (openapi-v1.json)
-and as a readable endpoint list (api.md), both from the FastAPI app in ocrmd/web/ (v1.py).
+and as a readable endpoint list (api.md), both from the FastAPI app in ocrmd/web/ (v1.py). That document is
+normalised first (`normalise_openapi`): keys whose presence depends on the installed FastAPI release, not on
+ocrmd's routes and models, are dropped, so a library upgrade alone never makes the reference stale.
 
   python3 tools/gen_reference.py --write   rewrite every file
   python3 tools/gen_reference.py --check   exit 1 if any is stale (tests/test_reference_docs.py runs this)
@@ -309,7 +311,27 @@ def _openapi(config) -> dict:
     """`/api/v1` as OpenAPI, from an app built on the pure-defaults settings `_load_cli` installed."""
     from ocrmd.web import v1
     from ocrmd.web.app import create_app
-    return v1.openapi(create_app(config.settings))
+    return normalise_openapi(v1.openapi(create_app(config.settings)))
+
+
+def normalise_openapi(node):
+    """The document minus what depends on the FastAPI release rather than on ocrmd's routes and models.
+
+    `--check` compares bytes, so a cosmetic change in FastAPI's schema emitter would fail every pull
+    request although ocrmd changed nothing, and the fleet's always-latest policy rules out pinning it
+    away. One such key so far: FastAPI 0.167 writes OpenAPI 3.0's `format: binary` beside OpenAPI 3.1's
+    `contentMediaType` on an upload, where 0.162 wrote `contentMediaType` alone (#51). Both name the
+    same thing, so `format: binary` is dropped wherever `contentMediaType` already says it. A
+    `format: binary` with no `contentMediaType` is the only statement of the type, and stays.
+    """
+    if isinstance(node, list):
+        return [normalise_openapi(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: normalise_openapi(v) for k, v in node.items()}
+    if "contentMediaType" in out and out.get("format") == "binary":
+        del out["format"]
+    return out
 
 
 def render_openapi(doc: dict) -> str:
