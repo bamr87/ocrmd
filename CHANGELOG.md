@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/bamr87/ocrmd/compare/v0.3.1...v0.3.2) (2026-12-19)
+
+
+### Fixed
+
+* **reference:** normalise the generated OpenAPI document across FastAPI releases ([cd3e7b0](https://github.com/bamr87/ocrmd/commit/cd3e7b0220262cdb7ae10b6dcbd36a03ef3f4839))
+* **reference:** normalise the generated OpenAPI document across FastAPI releases ([4b634c5](https://github.com/bamr87/ocrmd/commit/4b634c504881d18fdb712eed7366bdcf65a3ddb8)), refs [#51](https://github.com/bamr87/ocrmd/issues/51)
+
 ## [0.3.1](https://github.com/bamr87/ocrmd/compare/v0.3.0...v0.3.1) (2026-11-27)
 
 
