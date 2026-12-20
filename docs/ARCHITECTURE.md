@@ -73,7 +73,8 @@ ocrmd/
   multifocus.py   the focus bracket resolved line by line: swap/fill across exposures, unresolved regions
   bench.py        OCR scored against the store's LLM transcriptions (`ocrmd ocr-bench`)
   llm.py          Provider protocol; AnthropicProvider (streaming, structured output, batches);
-                  XAIProvider; PageHint; error taxonomy
+                  OpenAICompatProvider → XAIProvider, LocalProvider (a model server you run);
+                  PageHint; error taxonomy
   pipeline.py     stage runner: ingest/dedup, preprocess, ocr, llm, reconcile+render, continuity,
                   batches, edit preservation, housekeeping
   reconcile.py    OCR vs LLM alignment, flags, agreement/overlap scores, status policy
@@ -343,7 +344,7 @@ class Provider(Protocol):
     def transcribe(self, image_bgr, ocr_hint: str, hint: PageHint | None) -> LLMResult: ...
 ```
 
-`transcribe` returns a structured object (structured outputs on Anthropic, JSON-schema `response_format` on xAI), validated into `Transcription`: kind, markdown body, title, printed page number, language, `legible` + reason, uncertain spans, page context (chapter, section, running head, citations, figures), notes.
+`transcribe` returns a structured object (structured outputs on Anthropic, JSON-schema `response_format` on xAI and local servers), validated into `Transcription`: kind, markdown body, title, printed page number, language, `legible` + reason, uncertain spans, page context (chapter, section, running head, citations, figures), notes.
 
 `PageHint` is what the pipeline knows before the model looks: which half of a spread this is, the document title and kind from `document.yaml`, and the previous page's label/chapter/section/running head. The prompt asks the model to carry chapter/section forward unless the page starts a new one, which is what keeps heading levels consistent across a textbook and lets `build` produce a TOC.
 
@@ -366,14 +367,20 @@ Two exception families, because a scan must react differently:
 
 In both cases the page file is (re)written OCR-only so the document never has a hole.
 
-### xAI provider
+### OpenAI-compatible providers: xAI and `local`
 
-Same interface; OpenAI-compatible chat endpoint with an image content part and strict JSON-schema `response_format`, stdlib `urllib` with exponential retry on 408/409/429/5xx. Implemented against the documented request shape and unit-tested for that shape; not exercised against the live API here.
+`OpenAICompatProvider` is one implementation of the chat-completions shape: an image content part, a strict JSON-schema `response_format`, and stdlib `urllib` with exponential retry on 408/409/429/5xx. 401/403 and 404 (the model is not served, or with Ollama not pulled) are `LLMUnavailable`. Other 4xx responses, `finish_reason: length` and an answer that is not the schema are `LLMPageError`. It also answers `read_region`, `read_handwriting` and `complete_json`, so region reads and `etl` work on every provider and not only Anthropic's. Two subclasses use it:
+
+- **xAI** (`XAIProvider`) needs `XAI_API_KEY`. It is implemented against the documented request shape and unit-tested for that shape, but not exercised against the live API here.
+- **`local`** (`LocalProvider`, PRD FR4) is a vision model on a server the operator runs: Ollama, LM Studio, llama.cpp's server or vLLM, at `local_url`, asking `local_model`. No key is needed; `LOCAL_LLM_API_KEY` is sent when it is set. Small models and grammar-constrained decoders vary, so four things differ from a hosted API. The schema goes out with `$ref` inlined (`inline_refs`), because grammar compilers follow references unevenly. `kind` becomes an enum, and the side fields are capped (`bounded_schema`, `LOCAL_BOUNDS`). The temperature is 0. An answer in a code fence or after a `<think>` block is unwrapped. The caps were measured: with the plain schema, `qwen3-vl:8b` (Ollama 0.40) transcribed the page and then ran on in `notes` until its 8 k context was full, at every temperature tried (5.5-6.3 k tokens, 67-83 s, no closing brace). With the caps the same capture answered in 218 tokens and 2.9 s. `markdown` is never capped: a cap would cut a long page silently, while a runaway there is caught as a truncated answer and the page stays OCR-only. `session.make_provider` probes the server once (`probe_local`, `GET /models`). Nothing answering means OCR-only from the start, not ~14 s of retries per page before the scan degrades. A model the server does not list is a warning, because llama.cpp ignores the name and LM Studio spells it its own way. `ocrmd doctor` reports the probe and names the host page images go to; a loopback URL can be a tunnel, so it does not claim "this machine".
+
+`session.provider_model` picks the model. `--model` defaults to the Anthropic one, so another provider left on that default asks its own setting (`xai_model`, `local_model`).
 
 ## 9. Auth
 
 - **Anthropic:** `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` env; `CLAUDE_CODE_OAUTH_TOKEN` is mapped onto `ANTHROPIC_AUTH_TOKEN` and sent with the `oauth-2025-04-20` beta header; the `ant auth login` profile under `~/.config/anthropic/` is picked up by the SDK's zero-arg client. `.env` is loaded from cwd, the project root, then `~/.config/ocrmd/.env`, never overriding real environment variables.
 - **xAI:** `XAI_API_KEY` only. xAI does not offer third-party OAuth; the design's OAuth path was dropped.
+- **local:** none required. `LOCAL_LLM_API_KEY`, when set, is sent as a bearer token. Like every key here it is read from the environment, never a `Settings` field, so it is never printed.
 - Logs keep HTTP client loggers at WARNING; tokens and request bodies are never written.
 
 ## 10. Canonical Markdown format

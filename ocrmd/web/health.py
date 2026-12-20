@@ -5,6 +5,7 @@ from pathlib import Path
 from ..config import Settings
 from ..store import Store
 from .. import ocr, pipeline, llm as llm_mod, sinks as sinks_mod
+from ..session import provider_model
 
 
 def cameras(root: Path | None = None) -> list[dict]:
@@ -57,13 +58,17 @@ def doctor_report(s: Settings, st: Store, probe_cameras: bool = True) -> dict:
     missing = pipeline.missing_artifacts(s, st)
     return {
         "root": str(s.root),
-        "config": {"model": s.model, "provider": s.provider, "prompt_version": s.prompt_version, "focus": s.focus,
+        "config": {"model": s.model, "provider": s.provider, "local_url": s.local_url, "local_model": s.local_model,
+                   "asks": provider_model(s, s.provider, s.model),      # the model the configured provider asks
+                   "prompt_version": s.prompt_version, "focus": s.focus,
                    "focus_bracket": s.focus_bracket, "llm_workers": s.llm_workers,
                    "orientation_probe": s.orientation_probe,
                    "log": str(s.log_path) if s.log_path else None},
         "ocr_engine": pipeline.ocr_version(s),          # the configured engine set, e.g. ocr@3:apple_vision+rapidocr
         "ocr_engines_installed": ocr.available_engines(),
         "credentials": {"anthropic": llm_mod.credentials_available("anthropic"), "xai": llm_mod.credentials_available("xai")},
+        # probed only when it is the configured provider: a server that is not running must not slow the doctor
+        "local": llm_mod.probe_local(s.local_url, s.local_model) if s.provider == "local" else None,
         "dictionary": Path("/usr/share/dict/words").exists(),
         # off by default for a measured reason (docs/reference/settings.md); the doctor says so out loud
         "orientation": {"probe": s.orientation_probe, "rotation_applied": rotation_applied(s, st)},

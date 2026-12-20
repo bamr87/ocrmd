@@ -7,7 +7,7 @@ from .store import Store, DONE_STATUSES
 from . import library as library_mod, ocr, pipeline, render, review as review_mod, sinks as sinks_mod
 from .export import FORMATS, export_document
 from .llm import LLMUnavailable
-from .session import LLMHealth, ScanOptions, ScanSession, make_provider, process_page, summary
+from .session import LLMHealth, ScanOptions, ScanSession, make_provider, process_page, provider_model, summary
 
 app = typer.Typer(help="ocrmd — incremental scanning + OCR to cross-checked Markdown", no_args_is_help=True)
 DEBUG = False
@@ -201,7 +201,7 @@ def etl(doc: str = typer.Option(..., help="document slug"),
         _fail(f"{doc} has no {source or pipe.source} with text to work on (has it been verified and built?)")
     typer.echo(f"{pipe.name}: {len(rows)} {source or pipe.source} row(s) -> {' -> '.join(pipe.steps)}")
     if export_docetl:
-        prov_model = S.xai_model if provider == "xai" else model
+        prov_model = provider_model(S, provider, model)
         etl_mod.export_docetl(pipe, rows, export_docetl, prov_model)
         try:
             import docetl                                       # noqa: F401
@@ -1021,12 +1021,23 @@ def doctor(costs: bool = False):
     rep = doctor_report(S, _store())
     typer.echo(f"root:        {rep['root']}")
     c = rep["config"]
-    typer.echo(f"config:      model={c['model']} provider={c['provider']} prompt={c['prompt_version']} focus={c['focus']} "
+    typer.echo(f"config:      model={c['asks']} provider={c['provider']} prompt={c['prompt_version']} focus={c['focus']} "
                f"bracket={c['focus_bracket']} llm_workers={c['llm_workers']} log={c['log'] or 'off'}")
     typer.echo(f"ocr:         {rep['ocr_engine'] or 'NONE (macOS: pyobjc-framework-Vision; elsewhere pip install ocrmd[rapidocr])'}"
                f"   installed: {', '.join(rep['ocr_engines_installed']) or 'none'}")
     typer.echo(f"anthropic:   {'credentials found' if rep['credentials']['anthropic'] else 'no credentials (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in .env)'}")
     typer.echo(f"xai:         {'XAI_API_KEY set' if rep['credentials']['xai'] else 'no credentials'}")
+    if loc := rep.get("local"):
+        where = f"page images go to {loc['host']}" + (" (loopback: this machine, or a tunnel from it)" if loc["loopback"] else "")
+        if not loc["reachable"]:
+            typer.secho(f"local:       nothing answers at {loc['url']} ({loc['error']}) — start the server or set "
+                        "OCRMD_LOCAL_URL; scans run OCR-only until it answers", fg="red")
+        elif loc["models"] and not loc["has_model"]:
+            typer.secho(f"local:       {loc['url']} answers but does not list {loc['model']} (it lists "
+                        f"{', '.join(loc['models'][:8])}) — Ollama: `ollama pull {loc['model']}`, or set OCRMD_LOCAL_MODEL",
+                        fg="yellow")
+        else:
+            typer.echo(f"local:       {loc['url']} answers, model {loc['model']}; {where}")
     if rep["orientation"]["probe"]:
         typer.echo("orientation: probe=on (OCR at all four rotations)")
     else:

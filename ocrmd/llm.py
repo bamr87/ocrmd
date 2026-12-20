@@ -1,4 +1,5 @@
-"""LLM providers: Anthropic (Claude, structured outputs, batches) and xAI (OpenAI-compatible JSON schema).
+"""LLM providers: Anthropic (Claude, structured outputs, batches), and two over OpenAI's chat-completions shape:
+xAI, and `local` — a vision model on a server the operator runs (Ollama, LM Studio, llama.cpp, vLLM).
 
 Errors are split into two families so a scan can react correctly:
 - `LLMUnavailable` — the *service* is unusable for this session (no network, bad credentials, model
@@ -475,45 +476,133 @@ class AnthropicProvider:
         return out
 
 
-# --- xAI (OpenAI-compatible chat completions with a JSON schema response) ---------------------------
-class XAIProvider:
-    """Grok vision models through xAI's OpenAI-compatible endpoint. API key only (XAI_API_KEY); xAI does
-    not offer third-party OAuth. Implemented against the documented request shape; verify against a
-    live key before relying on it — it is not exercised by the test suite beyond the request builder."""
-    name = "xai"
-    endpoint = "https://api.x.ai/v1/chat/completions"
+# --- OpenAI-compatible chat completions: xAI, and a model server of your own --------------------------
+def inline_refs(schema: dict) -> dict:
+    """The schema with every local `$ref` replaced by the definition it names, and `$defs` dropped.
 
-    def __init__(self, model: str = "grok-4", timeout: float = 180.0, max_retries: int = 3, effort: str = "medium"):
-        self.model, self.timeout, self.max_retries = model, timeout, max_retries
-        self.api_key = os.environ.get("XAI_API_KEY")
-        if not self.api_key:
-            raise LLMUnavailable("XAI_API_KEY is not set")
+    A hosted API takes `$defs` in its stride; the grammar compilers behind local servers (llama.cpp's
+    json-schema-to-grammar under Ollama, outlines/xgrammar under vLLM) differ in how much of `$ref` they
+    follow, and one that ignores it constrains `context` or `uncertain` to nothing at all. A schema with
+    no references means the same to every one of them. The transcription schema is not recursive, so
+    the expansion terminates.
+    """
+    defs = schema.get("$defs", {})
+
+    def walk(n):
+        if isinstance(n, dict):
+            ref = n.get("$ref", "")
+            if ref.startswith("#/$defs/"):
+                return walk({**defs[ref.rsplit("/", 1)[-1]], **{k: v for k, v in n.items() if k != "$ref"}})
+            return {k: walk(v) for k, v in n.items() if k != "$defs"}
+        if isinstance(n, list):
+            return [walk(v) for v in n]
+        return n
+    return walk(schema)
+
+
+def json_text(text: str) -> str:
+    """The JSON object in a model's answer, without what a server that does not enforce the schema adds
+    around it: a reasoning model's `<think>` block, a Markdown code fence."""
+    import re
+    text = re.sub(r"^\s*<think>.*?</think>", "", text, flags=re.S).strip()
+    m = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.S)
+    return m.group(1) if m else text
+
+
+KINDS = ["book_page", "receipt", "letter", "note", "other"]
+# Free text a small model can run away in. Measured on qwen3-vl 8B (Ollama 0.40, Q4_K_M, an 8 k context)
+# with the plain schema: on a synthetic page and on a real capture alike, at temperature 0, 0.2 and the
+# server default, the page text came out right and then `notes` ran on ("The text is not in a different
+# font ...") until the context was full: 5.5-6.3 k tokens, 67-83 s, no closing brace, nothing usable.
+# With these bounds the same capture answered in 218 tokens and 2.9 s. `markdown` is never bounded:
+# a cap there would cut a long page silently, where a runaway is caught as a truncated answer and the
+# page stays OCR-only.
+LOCAL_BOUNDS = {"title": 300, "page_number": 24, "language": 16, "illegible_reason": 400, "notes": 400,
+                "chapter": 300, "section": 300, "running_head": 300, "caption": 600, "reason": 200, "text": 400}
+LOCAL_MAX_ITEMS = {"uncertain": 60, "figures": 30, "cites": 60}
+
+
+def bounded_schema(schema: dict) -> dict:
+    """The transcription schema as a local server gets it: references inlined, `kind` an enum, the side
+    fields capped (`LOCAL_BOUNDS`, `LOCAL_MAX_ITEMS`). A grammar-constrained decoder (llama.cpp under
+    Ollama) enforces the caps; a server that ignores them loses nothing by being sent them."""
+    out = inline_refs(schema)
+
+    def walk(props: dict):
+        for name, sch in props.items():
+            for alt in sch.get("anyOf", [sch]):
+                if alt.get("type") == "string" and name in LOCAL_BOUNDS:
+                    alt["maxLength"] = LOCAL_BOUNDS[name]
+                if alt.get("type") == "array" and name in LOCAL_MAX_ITEMS:
+                    alt["maxItems"] = LOCAL_MAX_ITEMS[name]
+                for nested in (alt, alt.get("items") or {}):
+                    if nested.get("type") == "object":
+                        walk(nested.get("properties") or {})
+    walk(out["properties"])
+    out["properties"]["kind"]["enum"] = KINDS
+    return out
+
+
+class OpenAICompatProvider:
+    """Every provider that speaks OpenAI's chat-completions shape: an image content part, a strict
+    JSON-schema `response_format`, stdlib `urllib` with exponential retry on 408/409/429/5xx.
+
+    Subclasses differ in where the endpoint is, whether a key is required, and what they call
+    themselves in an error message; the request, the error taxonomy and the parsing are one piece of
+    code, so a fix to one reaches all of them.
+    """
+    name = "openai-compatible"
+    endpoint = ""
+    label = "the model server"            # how an error message names the other end
+    temperature: float | None = None      # None = the server's default
+    transcription_schema: dict = TRANSCRIPTION_SCHEMA
+
+    def __init__(self, model: str, timeout: float = 180.0, max_retries: int = 3, effort: str = "medium",
+                 api_key: str | None = None):
+        self.model, self.timeout, self.max_retries, self.api_key = model, timeout, max_retries, api_key
+
+    # --- request ------------------------------------------------------------------------------
+    def schema(self, schema: dict) -> dict:
+        return schema
+
+    def _body(self, system: str, content: list[dict] | str, max_tokens: int, schema: dict | None = None,
+              name: str = "result") -> dict:
+        body: dict = {"model": self.model,
+                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
+                      "max_tokens": max_tokens}
+        if schema is not None:
+            body["response_format"] = {"type": "json_schema",
+                                       "json_schema": {"name": name, "schema": self.schema(schema), "strict": True}}
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        return body
+
+    @staticmethod
+    def image_part(bgr: np.ndarray) -> dict:
+        return {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_jpeg_b64(bgr)}", "detail": "high"}}
 
     def request_body(self, image_bgr: np.ndarray, ocr_hint: str, hint: PageHint | None,
                      focus: FocusViews | None = None) -> dict:
-        content: list[dict] = [{"type": "image_url",
-                                "image_url": {"url": f"data:image/jpeg;base64,{_jpeg_b64(image_bgr)}", "detail": "high"}}]
+        content: list[dict] = [self.image_part(image_bgr)]
         for i, extra in enumerate((focus.images if focus else []), 1):
             content.append({"type": "text", "text": f"Alternative exposure {i} of the SAME page (different focus):"})
-            content.append({"type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{_jpeg_b64(extra)}", "detail": "high"}})
+            content.append(self.image_part(extra))
         content.append({"type": "text", "text": user_text(ocr_hint, hint, focus)})
-        return {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": content},
-            ],
-            "response_format": {"type": "json_schema",
-                                "json_schema": {"name": "transcription", "schema": TRANSCRIPTION_SCHEMA, "strict": True}},
-            "max_tokens": 16000,
-        }
+        return self._body(SYSTEM, content, 16000, self.transcription_schema, "transcription")
+
+    def json_body(self, system: str, user: str, schema: dict, max_tokens: int) -> dict:
+        return self._body(system, user, max_tokens, schema)
+
+    def _headers(self) -> dict:
+        h = {"Content-Type": "application/json"}
+        if self.api_key:
+            h["Authorization"] = f"Bearer {self.api_key}"
+        return h
 
     def _post(self, body: dict) -> dict:
         """One request with the retry/backoff policy, shared by every call this provider makes."""
         import urllib.request, urllib.error
-        req = urllib.request.Request(self.endpoint, data=json.dumps(body).encode(), method="POST", headers={
-            "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"})
+        req = urllib.request.Request(self.endpoint, data=json.dumps(body).encode(), method="POST", headers=self._headers())
         delay = 2.0
         for attempt in range(self.max_retries + 1):
             try:
@@ -521,69 +610,183 @@ class XAIProvider:
                     return json.loads(resp.read())
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):
-                    raise LLMUnavailable(f"xAI credentials rejected ({e.code})") from e
+                    raise LLMUnavailable(f"{self.label} rejected the credentials ({e.code})") from e
+                if e.code == 404:       # the model is not served there (Ollama: not pulled), or no such endpoint
+                    raise LLMUnavailable(f"{self.label} does not serve {self.model} ({e.code}): {e.read()[:200]!r}") from e
                 if e.code in (408, 409, 429) or e.code >= 500:
                     if attempt < self.max_retries:
                         time.sleep(delay); delay *= 2; continue
-                    raise LLMUnavailable(f"xAI API error {e.code} after retries") from e
-                raise LLMPageError(f"xAI rejected the request ({e.code}): {e.read()[:200]!r}") from e
+                    raise LLMUnavailable(f"{self.label} error {e.code} after retries") from e
+                raise LLMPageError(f"{self.label} rejected the request ({e.code}): {e.read()[:200]!r}") from e
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 if attempt < self.max_retries:
                     time.sleep(delay); delay *= 2; continue
-                raise LLMUnavailable(f"cannot reach the xAI API: {e}") from e
-        raise LLMUnavailable("xAI request failed")           # unreachable; keeps the type honest
+                raise LLMUnavailable(f"cannot reach {self.label}: {e}") from e
+        raise LLMUnavailable(f"{self.label}: request failed")      # unreachable; keeps the type honest
 
-    def json_body(self, system: str, user: str, schema: dict, max_tokens: int) -> dict:
-        return {"model": self.model,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                "response_format": {"type": "json_schema",
-                                    "json_schema": {"name": "result", "schema": schema, "strict": True}},
-                "max_tokens": max_tokens}
+    # --- answer -------------------------------------------------------------------------------
+    def _answer(self, data: dict) -> str:
+        choice = (data.get("choices") or [{}])[0]
+        if choice.get("finish_reason") == "content_filter":
+            raise LLMPageError(f"{self.label}: content filter")
+        if choice.get("finish_reason") == "length":
+            raise LLMPageError(f"{self.label}: answer truncated at max_tokens")
+        return (choice.get("message") or {}).get("content") or ""
+
+    @staticmethod
+    def _usage(data: dict) -> dict:
+        usage = data.get("usage") or {}
+        return {"input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens")}
 
     def complete_json(self, system: str, user: str, schema: dict, max_tokens: int = 4000,
                       image_bgr: np.ndarray | None = None) -> JsonResult:
         t0 = time.monotonic()
         body = self.json_body(system, user, schema, max_tokens)
         if image_bgr is not None:
-            body["messages"][1]["content"] = [
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_jpeg_b64(image_bgr)}", "detail": "high"}},
-                {"type": "text", "text": user}]
+            body["messages"][1]["content"] = [self.image_part(image_bgr), {"type": "text", "text": user}]
         data = self._post(body)
-        choice = (data.get("choices") or [{}])[0]
-        if choice.get("finish_reason") == "content_filter":
-            raise LLMPageError("xAI content filter")
-        text = (choice.get("message") or {}).get("content") or ""
-        usage = data.get("usage") or {}
+        text = json_text(self._answer(data))
         try:
             out = json.loads(text)
         except ValueError as e:
             raise LLMPageError(f"model returned text that is not JSON: {text[:200]!r}") from e
-        return JsonResult(data=out, provider=self.name, model=data.get("model", self.model),
-                          request_id=data.get("id"),
-                          usage={"input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens")},
-                          latency_ms=int((time.monotonic() - t0) * 1000))
+        return JsonResult(data=out, provider=self.name, model=data.get("model", self.model), request_id=data.get("id"),
+                          usage=self._usage(data), latency_ms=int((time.monotonic() - t0) * 1000))
 
     def transcribe(self, image_bgr: np.ndarray, ocr_hint: str, hint: PageHint | None = None,
                    focus: FocusViews | None = None) -> LLMResult:
         t0 = time.monotonic()
         data = self._post(self.request_body(image_bgr, ocr_hint, hint, focus))
-        choice = (data.get("choices") or [{}])[0]
-        if choice.get("finish_reason") == "content_filter":
-            raise LLMPageError("xAI content filter")
-        text = (choice.get("message") or {}).get("content") or ""
-        usage = data.get("usage") or {}
-        return LLMResult(transcription=parse_transcription(text), provider=self.name, model=data.get("model", self.model),
-                         request_id=data.get("id"),
-                         usage={"input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens")},
+        return LLMResult(transcription=parse_transcription(json_text(self._answer(data))), provider=self.name,
+                         model=data.get("model", self.model), request_id=data.get("id"), usage=self._usage(data),
                          latency_ms=int((time.monotonic() - t0) * 1000))
 
+    def _plain(self, system: str, image_bgr: np.ndarray, text: str, max_tokens: int) -> str:
+        """One unstructured answer about a crop; "" when the model refuses or the filter stops it."""
+        try:
+            return self._answer(self._post(self._body(system, [self.image_part(image_bgr), {"type": "text", "text": text}],
+                                                      max_tokens))).strip()
+        except LLMPageError as e:
+            if "content filter" in str(e):
+                return ""
+            raise
 
-def get_provider(name: str, model: str, timeout: float = 180.0, max_retries: int = 3, effort: str = "medium") -> Provider:
+    def read_handwriting(self, image_bgr: np.ndarray) -> str:
+        """Transcribe a handwritten note from a crop of a page. "" when it cannot be read."""
+        return self._plain(NOTE_SYSTEM, image_bgr, "Transcribe the handwriting.", 400)
+
+    def read_region(self, image_bgr: np.ndarray, ocr_hint: str = "", question: str | None = None) -> str:
+        """Transcribe one region a person selected; nothing is written (see `AnthropicProvider.read_region`)."""
+        text = question or "Transcribe this region."
+        if ocr_hint.strip():
+            text += f"\n\nLocal OCR read it as (hint only, it may be wrong):\n\n{clean_hint(ocr_hint)}"
+        return self._plain(REGION_SYSTEM, image_bgr, text, 1200)
+
+
+class XAIProvider(OpenAICompatProvider):
+    """Grok vision models through xAI's OpenAI-compatible endpoint. API key only (XAI_API_KEY); xAI does
+    not offer third-party OAuth. Implemented against the documented request shape; verify against a
+    live key before relying on it — it is not exercised by the test suite beyond the request builder."""
+    name = "xai"
+    endpoint = "https://api.x.ai/v1/chat/completions"
+    label = "the xAI API"
+
+    def __init__(self, model: str = "grok-4", timeout: float = 180.0, max_retries: int = 3, effort: str = "medium"):
+        api_key = os.environ.get("XAI_API_KEY")
+        if not api_key:
+            raise LLMUnavailable("XAI_API_KEY is not set")
+        super().__init__(model, timeout, max_retries, effort, api_key)
+
+
+LOCAL_KEY_ENV = "LOCAL_LLM_API_KEY"
+
+
+class LocalProvider(OpenAICompatProvider):
+    """A vision model on a server the operator runs: Ollama, LM Studio, llama.cpp's server, vLLM — anything
+    that answers OpenAI's `POST /v1/chat/completions`. The second reading without the page leaving the
+    operator's own hardware (PRD FR4).
+
+    Nothing about the cross-check changes: the answer is a `Transcription` like Claude's, reconciled
+    against local OCR by the same code, and a small model's misreadings become flags, not silent
+    text. Four differences from a hosted API, each because local servers and small models vary: the
+    schema is sent with its references inlined (`inline_refs`); its side fields are capped
+    (`bounded_schema` — measured, see `LOCAL_BOUNDS`); the temperature is pinned to 0 (a transcription
+    has one right answer, and a server's default is often 0.7-0.8); and an answer wrapped in a code
+    fence or a `<think>` block is unwrapped before it is parsed. No key is needed; `LOCAL_LLM_API_KEY` is sent as a
+    bearer token when it is set, for a server behind a proxy that wants one.
+    """
+    name = "local"
+    temperature = 0.0
+    transcription_schema = bounded_schema(TRANSCRIPTION_SCHEMA)
+
+    def __init__(self, model: str, timeout: float = 180.0, max_retries: int = 3, effort: str = "medium",
+                 base_url: str = "http://127.0.0.1:11434/v1"):
+        super().__init__(model, timeout, max_retries, effort, os.environ.get(LOCAL_KEY_ENV) or None)
+        self.base_url = base_url.rstrip("/")
+        self.endpoint = f"{self.base_url}/chat/completions"
+        self.label = f"the local model server at {server_host(self.base_url)}"
+
+    def schema(self, schema: dict) -> dict:
+        return inline_refs(schema)
+
+
+def server_host(url: str) -> str:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return u.netloc or url
+
+
+def is_loopback(url: str) -> bool:
+    """The URL names this machine. A loopback port can still be a tunnel to another one (`ssh -L`); the
+    doctor says where requests go, not where the model runs."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def probe_local(base_url: str, model: str, timeout: float = 3.0) -> dict:
+    """What `ocrmd doctor` says about a local model server: reachable, which models it lists, whether the
+    configured one is among them. One `GET /models`; nothing is sent to the model."""
+    import urllib.request, urllib.error
+    url = base_url.rstrip("/")
+    out = {"url": url, "host": server_host(url), "loopback": is_loopback(url), "model": model,
+           "reachable": False, "models": [], "has_model": False, "error": None}
+    headers = {"Authorization": f"Bearer {os.environ[LOCAL_KEY_ENV]}"} if os.environ.get(LOCAL_KEY_ENV) else {}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{url}/models", headers=headers), timeout=timeout) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        out["error"] = f"HTTP {e.code} from {url}/models"
+        return out
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        out["error"] = str(getattr(e, "reason", e))
+        return out
+    out["reachable"] = True
+    out["models"] = sorted(str(m.get("id")) for m in data.get("data") or [] if isinstance(m, dict) and m.get("id"))
+    # Ollama lists a model pulled without a tag as `name:latest` and answers to the bare name as well
+    out["has_model"] = model in out["models"] or f"{model}:latest" in out["models"]
+    return out
+
+
+PROVIDERS = ("anthropic", "xai", "local")
+
+
+def get_provider(name: str, model: str, timeout: float = 180.0, max_retries: int = 3, effort: str = "medium",
+                 base_url: str | None = None) -> Provider:
     if name == "anthropic":
         return AnthropicProvider(model, timeout=timeout, max_retries=max_retries, effort=effort)
     if name == "xai":
         return XAIProvider(model, timeout=timeout, max_retries=max_retries, effort=effort)
-    raise ValueError(f"unknown provider {name}")
+    if name == "local":
+        return LocalProvider(model, timeout=timeout, max_retries=max_retries, effort=effort,
+                             **({"base_url": base_url} if base_url else {}))
+    raise ValueError(f"unknown provider {name!r} (choose from {', '.join(PROVIDERS)})")
 
 
 def credentials_available(name: str) -> bool:
@@ -594,4 +797,6 @@ def credentials_available(name: str) -> bool:
         from pathlib import Path
         prof = Path.home() / ".config" / "anthropic"
         return prof.exists() and any(prof.iterdir())
+    if name == "local":
+        return True             # a server of your own needs no key; whether it answers is `probe_local`'s question
     return bool(os.environ.get("XAI_API_KEY"))
