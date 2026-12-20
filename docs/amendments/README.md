@@ -13,3 +13,4 @@ Process: constitution § 8.
 | --- | --- | --- | --- |
 | [0001](0001-ratify-constitution.md) | Ratify the constitution | ratified on merge | whole constitution |
 | [0002](0002-mission-statement.md) | Missions | proposed | constitution §1; PRD §1.1; feature OCRMD-011 |
+| [0003](0003-unwrap-amendment-steps.md) | One paragraph per line in § 8 | proposed | constitution § 8 (whitespace only) |
